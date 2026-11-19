@@ -1,11 +1,12 @@
+cd "E:\Lou_projects\new_mrip_data"
 
-cd "C:\Users\andrew.carr-harris\Desktop\MRIP_data"
+global data_cd "C:\Users\andrew.carr-harris\Desktop\Git\recreational-fishery-choice\data"
 
 clear
 tempfile master
 save `master', emptyok replace
 
-* Build site lookup once, outside the loop
+* Build GoM site lookup table once, outside the loop
 preserve
 import delimited using "E:\Lou_projects\groundfishRDM\2027_mgt_cycle\miscellaneous\MRIP_COD_ALL_SITE_LIST.csv", clear
 keep if inlist(state, "MA", "ME")
@@ -19,6 +20,7 @@ tempfile mrip_sites
 save `mrip_sites', replace
 restore
 
+* Pull directed trips, merge with catch data 
 local yrz 2010 2011 2012 2013 2014 2015 2016 2017 2018 2019 ///
           2020 2021 2022 2023 2024 2025
 local wavelist 1 2 3 4 5 6
@@ -61,7 +63,6 @@ foreach yr of local yrz {
         use `tl1', clear
         merge 1:m year strat_id psu_id id_code using `cl1', keep(1 3)
         
-		
         replace common       = subinstr(lower(common), " ", "", .)
 		
         replace prim1_common = subinstr(lower(prim1_common), " ", "", .)
@@ -93,11 +94,7 @@ foreach yr of local yrz {
         drop if inlist(day1, "9x", "xx")
         destring day1, replace
 		
-		
         replace claim = 0 if claim == .
-
-        gen domain_claim = claim if inlist(common, "atlanticcod", "haddock")
-        mvencode domain_claim, mv(0) override
 		
         merge m:1 intsite state using `mrip_sites', keep(1 3)
         drop _merge
@@ -127,38 +124,54 @@ foreach yr of local yrz {
 }
 
 use `master', clear
-
-save "C:\Users\andrew.carr-harris\Desktop\MRIP_data\wts_matrix_trips.dta", replace 
-
+save "$data_cd\wts_matrix_trips.dta", replace 
 
 
 
 
-u "C:\Users\andrew.carr-harris\Desktop\MRIP_data\wts_matrix_trips.dta", clear  
+
+u "$data_cd\wts_matrix_trips.dta", clear 
+
+*Keep strata of interest  
 keep if area=="WGOM"
 keep if inlist(mode, "pr", "fh")
+
+su wp
+di "total trip weight: `r(sum)'"
+
 replace prim1_common="tuna" if inlist(prim1_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 replace prim2_common="tuna" if inlist(prim2_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 replace common="tuna" if inlist(common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 
 preserve
 collapse (sum) wp_int, by(prim1_common)
-drop if prim==""
-drop if strmatch(prim, "*unidentified*")==1
+drop if prim1_common==""
+drop if strmatch(prim1_common, "*unidentified*")==1
+drop if strmatch(prim1_common, "*atlanticmackerel*")==1 //exlcude primary baitfish
+
+su wp
+di "total trip weight after removing missing, unidentified, or baitfish primary targets: `r(sum)'"
+
 gsort -wp
 gen rank=_n
 egen sum=sum(wp)
 gen percent=wp/sum
 gen cumul=sum(percent)
-sort prim
-keep rank prim
 sort rank
+keep rank prim
 tempfile rank
 save `rank', replace
 restore
 
 merge m:1 prim1 using `rank'
-keep if _merge==3 & rank<=15
+keep if _merge==3 & rank<=15 // top 15 primary targeted species
+*collapse (sum) wp_int, by(prim1_common area_s)
+*gsort - wp
+
+
+su wp
+di "total trip weight after removing rank 15+ primary targets: `r(sum)'"
+
 *******************************************************
 * Weighted substitution matrix:
 * rows = primary target
@@ -169,10 +182,17 @@ keep if _merge==3 & rank<=15
 * Start from merged trip-catch dataset
 * One row per trip-species caught after merging catch data
 
-*------------------------------------------------------
-* 1. Create trip-level primary-secondary target data
-*------------------------------------------------------
+* choose whether to focus on:
+	*a) primary target - secondary target 
+	*b) primary target - secondary target/caught
+	*c) primary target - caught 
+	
+local prim1_prim2 = 1
+local prim1_prim2caught = 0
+local prim1_caught = 0 
 
+
+* Create trip-level primary-secondary target data
 preserve
 
 	replace prim1_common = subinstr(prim1_common, "(", "", .)
@@ -183,12 +203,9 @@ preserve
 	replace common = subinstr(common, ")", "", .)
 	
     * Keep one row per trip
-    * Replace trip_id with your actual unique trip identifier
     keep id_code prim1_common prim2_common wp_int
     duplicates drop id_code, force
-	
-
-	
+		
     * Drop missing primary target
     drop if missing(prim1_common)
 
@@ -197,6 +214,9 @@ preserve
 	
 	drop if strmatch(prim2_common, "*unidentified*")==1
 	
+	su wp
+	di "total trip weight after missing or unidentified secondary targets: `r(sum)'"
+
     * Weighted count of trips by primary-secondary target
     collapse (sum) wt = wp_int, by(prim1_common prim2_common)
 
@@ -211,10 +231,8 @@ preserve
 restore
 
 
-*------------------------------------------------------
-* 2. Create primary target-caught species data
-*------------------------------------------------------
 
+* Create trip-level primary target-caught species data
 preserve
 	replace prim1_common = subinstr(prim1_common, "(", "", .)
 	replace prim1_common = subinstr(prim1_common, ")", "", .)
@@ -245,56 +263,52 @@ preserve
 restore
 
 
-*------------------------------------------------------
-* 3. Combine secondary-target and caught-species links
-*------------------------------------------------------
+* Combine primary target with secondary-target and/or caught-species links as needed 
 
+if (`prim1_prim2'==1){
 use `secondary', clear
-*use `caught', clear
+}
 
-*append using `caught'
+if (`prim1_prim2caught'==1){
+use `secondary', clear
+append using `caught'
 
-* If you want secondary targets and caught species weighted equally:
+}
+
+if (`prim1_caught'==1){
+use `caught', clear
+}
+
 collapse (sum) wt, by(prim1_common linked_species)
 
-*------------------------------------------------------
-* 4. Convert to row shares:
+* Convert to row shares:
 * P(linked species | primary target)
-*------------------------------------------------------
 
 bysort prim1_common: egen row_total = total(wt)
 gen share = wt / row_total
 
-* Optional: percentage
-gen pct = 100 * share
-
-
-*------------------------------------------------------
-* 5. Reshape wide to make substitution matrix
-*------------------------------------------------------
+* Reshape wide to make substitution matrix
 
 * Clean linked_species names so they can become variable names
 gen linked_clean = lower(linked_species)
 
-
-keep prim1_common linked_clean share pct wt
+keep prim1_common linked_clean share wt
 drop if prim1_common==linked_clean
 
+* If primary target has more than one linked species, drop linked species above the 95th percentile of share. 
+* This focuses the analysis on the most common primary-secondary species combinations
 gsort prim1_common -share
-*save "C:\Users\andrew.carr-harris\Desktop\MRIP_data\wts_matrix_trips1.dta", replace 
 bysort prim1: gen cumul_chare=sum(share)
 bysort prim1: gen tab=_n
 drop if cumul>.95 & tab>1
 
-drop share pct cumul
+drop share cumul
 bysort prim1: egen sum=sum(wt)
 gen share=wt/sum
 drop sum
-save "C:\Users\andrew.carr-harris\Desktop\MRIP_data\wts_matrix_trips_secondary.dta", replace 
 
-gsort  -wt
+su wt
+di "final total trip weight : `r(sum)'"
 
-reshape wide share pct wt, i(prim1_common) j(linked_clean) string
+save "$data_cd\wts_matrix_trips_shares.dta", replace 
 
-list, abbreviate(20)
-gsort prim1_common -share

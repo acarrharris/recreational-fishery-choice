@@ -5,6 +5,7 @@ library(readr)
 library(pheatmap)
 library(dendextend)
 library(igraph)
+library(fst)
 
 data_cd<- "C:/Users/andrew.carr-harris/Desktop/Git/recreational-fishery-choice/data/"
 
@@ -281,7 +282,7 @@ plot(
   communities,
   g_connected,
   vertex.size = 30,
-  vertex.label.cex = 1.2,
+  vertex.label.cex = .8,
   edge.width = edge_widths,
   main = "Communities of co-targeted species"
 )

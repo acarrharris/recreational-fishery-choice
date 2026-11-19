@@ -1,0 +1,746 @@
+*Program puts together the I1, I5, 
+Atlantic intercept states
+on June 23, 2023;
+
+
+
+options msglevel=n ;
+
+libname in "C:\Users\amy.djukanovich\Documents\2022 I1 and I5 files Atlantic States";
+libname out "C:\Users\amy.djukanovich\Documents\2022 I1 and I5 files Atlantic States\Updated Analysis";
+libname ag "C:\Users\amy.djukanovich\Downloads\ps_2022_sas";
+
+*combine trip files to put together i1;
+%macro compile1;
+data out.i1_2022_atl;
+  set
+  %do year=2022 %to 2022;
+     %do w=1 %to 6;
+      ag.trip_&year.&w.
+     %end;
+  %end;
+  ;
+if (st=1 or st=12 or st=28) then delete;
+i1=1;
+run;
+run;
+%mend; 
+
+%compile1;
+run;
+
+*keep only necessary variables from trip files;
+data out.i1_Atl;
+set out.i1_2022_atl;
+keep month id_code mode_fx area_x st cnty  strat_id psu_id  sub_reg  wave
+st_res year wp_int  i1 prim1 prim2 var_id prt_code;
+run;
+
+*sort i1 by state of intercept and id code;
+proc sort data=out.i1_atl;
+by st id_code;
+run;
+
+*combine i5 files from each wave into one file;
+data out.i5_atl;
+set in.Redelivered_i5_20221
+in.i5_20222
+in.Redelivered_i5_20223
+in.i5_20224
+in.i5_20225
+in.i5_20226;
+drop cnty year asg_num day time;
+econ=1;
+rename giftexp=GIFTSEXP;
+run;
+
+*sort i5 by state of intercept and id code;
+proc sort data=out.i5_atl;
+by st id_code;
+run;
+
+*check for duplicate observations;
+proc freq data= out.i5_atl; by st  ; tables id_code/  out=test2; run;
+proc freq data=test2;
+tables count;
+run;
+*no duplicates;
+
+proc freq data=out.i5_atl;
+tables st month;
+run;
+
+
+*merge i1 and i5 files;
+data out.atl_Econ;
+merge  out.i1_atl out.i5_atl;
+by st  id_code;
+if econ=. then econ=0;
+if i1=. then i1=0;
+run;
+
+*determine number of observations missing econ data or trip data;
+proc freq data=out.atl_Econ;
+tables econ i1;
+run;
+
+*check if the observations missing i1 data are from one or two states or are distributed accross all states;
+proc freq data=out.atl_Econ;
+tables i1*st;
+run;
+*all observations missing i1 are from North Carolina and South Carolina;
+
+
+*4415 observations missing i5 add on;
+*for observations missing i5 all i5 variables should be set to missing;
+
+
+*680 observations missing intercept data;
+
+*try to get missing intercept data from i1 files;
+
+*create dataset with just observations that are missing i1 data;
+data miss_intercepts;
+set out.atl_econ;
+if (st=45 or st=37) and i1=0 ;
+run;
+
+proc sort data=miss_intercepts;
+by st id_code;
+run;
+
+*create dataset with raw i1 data;
+data ATL_i1_Se;
+set in.i1_20221
+in.i1_20222
+in.i1_20223
+in.i1_20224 
+in.i1_20225
+in.i1_20226;
+if st=37 or st=45;
+run;
+
+data fix_1;
+set ATL_i1_Se;
+keep id_code st st_res year wave sub_reg mode_fx area_x cnty;
+run;
+
+proc sort data=fix_1;
+by st id_code;
+run;
+
+*merge missing intercept data with raw il data by state and id code;
+data fix_se; 
+merge  miss_intercepts (in=d) fix_1;
+by st id_code;
+if d=1;
+run;
+* this step was able to get missing year, sub_reg, mode_fx, etc;
+
+* merge back into the atl_econ file;
+proc sort data=fix_se; 
+by st id_code; 
+run;
+
+data out.atl_econ2 ;
+merge  out.atl_econ  fix_se;
+by st id_code;
+run;
+
+*after merging with raw i1 data we can see that all the observations missing i1 data are from headboat
+trips in NC and SC. Headboat trips in the southeast aren't covered by MRIP so these trips are not in the
+trip files. For these observations set the weight to 1;
+
+*recode observations mistakenly coded as having all 0 expenditures to all missing expenditures;
+data atl_econ3;
+set in.atl_econ2;
+if othexp=9999 and (status=1 or status=2) and
+AFUELEXP = 0 and   ARENTEXP = 0 and BAITEXP  = 0 and BFUELEXP = 0 and BRENTEXP = 0 and
+CREWEXP  = 0 and FEESEXP  = 0 and GROCEXP  = 0 and GUIDEEXP = 0 and ICEEXP   = 0 and LODGEXP  = 0 and
+PARKEXP  = 0 and PROCEXP  = 0 and PTRANSEXP= 0 and RESTEXP  = 0 and giftsexp  = 0 then do;
+AFUELEXP = . ;  ARENTEXP = . ; BAITEXP  = . ; BFUELEXP = . ; BRENTEXP = . ; CREWEXP  = . ;
+FEESEXP  = . ; GROCEXP  = . ; GUIDEEXP = . ; ICEEXP   = . ; LODGEXP  = . ;
+PARKEXP  = . ; PROCEXP  = . ; PTRANSEXP= . ; RESTEXP  = . ; giftsexp  = .;
+end;
+run;
+
+
+*change 997 998 999 to all missing expenditures in trip table, 
+* change obs where day=0 to day=1, at a minimum they were outercepted on 1 day of fishing;
+%macro loop;
+%let variables= longtrip nights nights_a days primfish peo_trav peo_fish
+/* AFUELEXP ARENTEXP PTRANSEXP LODGEXP GROCEXP RESTEXP BAITEXP
+ICEEXP PARKEXP BFUELEXP BRENTEXP GUIDEEXP CREWEXP PROCEXP
+FEESEXP GIFTSEXP*/ OTHEXP percent;
+
+data out.atl_2; set atl_econ3; 
+%do i=1 %to %sysfunc(countw(&variables.," "));
+    if %scan(&variables.,&i.," ") in ( 98 99 997 998 999 9998 9999 9997) then %scan(&variables.,&i.," ") =.;
+%end; 
+intercept=1;
+if longtrip=9 then longtrip=.; 
+if days=0 then  days=1; * incorrect codes on overnight trips where days=0 and should be at least 1;
+run;
+%mend;
+%loop;
+run;
+
+proc freq data=out.atl_2; 
+tables longtrip nights nights_a days primfish peo_fish mode_fx; 
+run;
+
+proc means data=out.atl_2 min max;
+vars AFUELEXP ARENTEXP PTRANSEXP LODGEXP GROCEXP RESTEXP BAITEXP
+ICEEXP PARKEXP BFUELEXP BRENTEXP GUIDEEXP CREWEXP PROCEXP
+FEESEXP GIFTSEXP;
+run;
+
+*dataset with observations that have status=3 (initial refusal) but have some of the i5 variables filled in;
+data status3_atl;
+set out.atl_2;
+if status=3 and (longtrip ne .
+or nights ne .
+or nights_a ne .
+or days ne .
+or primfish ne .
+or peo_fish ne .
+or afuelexp ne .
+or arentexp ne .
+or ptransexp ne . 
+or lodgexp ne . 
+or grocexp ne .
+or restexp ne . 
+or baitexp ne . 
+or iceexp ne .
+or parkexp ne .
+or bfuelexp ne .
+or brentexp ne .
+or guideexp ne .
+or crewexp ne .
+or procexp ne .
+or feesexp ne .
+or giftsexp ne .
+or othexp ne .
+or percent ne . );
+run;
+
+*look at status 3 observations with some expenditures filled in;
+data status3_atl_exp;
+set status3_atl;
+if afuelexp ne .
+or arentexp ne .
+or ptransexp ne . 
+or lodgexp ne . 
+or grocexp ne .
+or restexp ne . 
+or baitexp ne . 
+or iceexp ne .
+or parkexp ne .
+or bfuelexp ne .
+or brentexp ne .
+or guideexp ne .
+or crewexp ne .
+or procexp ne .
+or feesexp ne .
+or giftsexp ne .;
+run;
+
+proc freq data=status3_atl_exp;
+tables afuelexp arentexp ptransexp lodgexp grocexp restexp baitexp iceexp parkexp bfuelexp brentexp guideexp 
+crewexp procexp feesexp giftsexp;
+run;
+
+proc freq data=status3_exp;
+by st;
+tables afuelexp arentexp ptransexp lodgexp grocexp restexp baitexp iceexp parkexp bfuelexp brentexp guideexp 
+crewexp procexp feesexp giftsexp;
+run;
+
+*change status 3 observations with some expenditure variables filled in to status 2;
+data atl_3;
+set out.atl_2;
+if status=3 and (afuelexp ne .
+or arentexp ne .
+or ptransexp ne . 
+or lodgexp ne . 
+or grocexp ne .
+or restexp ne . 
+or baitexp ne . 
+or iceexp ne .
+or parkexp ne .
+or bfuelexp ne .
+or brentexp ne .
+or guideexp ne .
+or crewexp ne .
+or procexp ne .
+or feesexp ne .
+or giftsexp ne . )
+then status=2;
+run;
+
+
+*there are observations with longtrip=8 that need to be fixed;
+data longtrip8;
+set atl_3;
+if longtrip=8;
+run;
+
+* test for cases where some of the expenses are missing and some filled out;
+data testp;
+set  atl_3 ;
+if status=1 or status=2;
+if AFUELEXP=. 
+or ARENTEXP=.
+or PTRANSEXP=.
+or LODGEXP=.
+or GROCEXP=.
+or RESTEXP=.
+or BAITEXP=.
+or ICEEXP=.
+or PARKEXP=.
+or BFUELEXP=.
+or BRENTEXP=.
+or GUIDEEXP=.
+or CREWEXP=.
+or PROCEXP=.
+or FEESEXP=.
+or GIFTSEXP=.;
+run;
+*missing values likely because angler did not know or remember the amount of expenditures in a category
+so we will leave the values as missing;
+
+proc freq data=atl_3;
+tables status;
+run;
+
+*reallocate weights from status 3 and 4 to status 1 and 2;
+data out.econtrip;
+		set atl_3;
+		if status in (3 4) and wp_int in (. 0) then delete;
+		i_adult=1;
+		i_adult_econ=0;
+		if status=4 then i_adult=0;
+		if i_adult=1 and status in (1 2) then i_adult_econ=1;
+		wp_econ=i_adult_econ*wp_int;
+		*these lines added so that any eligible adult econ trip
+		 is self-representing and retained in the data;
+		if wp_econ in (. 0) and i_adult_econ=1 then wp_econ=1;
+		if wp_int in (. 0) and i_adult_econ=1 then wp_int=1;
+		if status=. or status=5 then status=3;* 
+	a few headboat ones missing an add-on, so code them as refused;
+	run;
+
+*check that trips with status=1 or status=2 or status=3 were coded as adult trips;
+proc freq data=out.econtrip;
+tables status* i_adult;
+run;
+
+
+*look at observations that have non-zero other expenditures - other expenditures that should have
+been placed in one of the expenditure categories should be reallocated to those categories;
+data out.other_exp;
+set out.econtrip;
+where not missing(oth_cat);
+run;
+
+*look at observations with nights>30, which is the threshold at which an overnight trip should be considered a day
+trip from a seasonal residence;
+data out.nights_over_30;
+set out.econtrip;
+if nights>30;
+run;
+
+*see if there is a state, interview site, etc. where a majority of the observations with nights>30
+occurred;
+proc freq data=nights_away;
+tables st intcd intsite month wave;
+run;
+
+*look at observation that have longtrip=2 (overnight trip) and 0 nights - there should be at least 1 night or it
+should be coded as a day trip;
+data out.zero_nights;
+set out.econtrip;
+if longtrip=2 and nights=0;
+run;
+
+*fix other expenditures that should have been in one of the extisting categories;
+data out.econtrip2;
+set out.econtrip;
+if oth_cat="CAR FUEL" then AFUELEXP=AFUELEXP+OTHEXP;
+if oth_cat="VEHICLE FUEL" then AFUELEXP=AFUELEXP+OTHEXP;
+if oth_cat="FISHING TRIP ALL INCLUSIVE" then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="FISHING PACKAGE ALL INCLUSIVE" then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="TIP" then CREWEXP=CREWEXP+OTHEXP;
+if oth_cat="UBER" then PTRANSEXP=PTRANSEXP+OTHEXP;
+if oth_cat="ONLINE FEE" then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="ROD RENTAL" and mode_fx=4 then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="ROD" then GUIDEEXP=GUIDEEXP+OTHEXP; *a few observations just say rod but the amount, trip 
+type, and other interviews from the same trip suggest they are rod rentals;
+if oth_cat="ROD RENTALS" then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="RED RENTAL" then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="ROD RENTA" then GUIDEEXP=GUIDEEXP+OTHEXP;
+if oth_cat="ROD RENTAL" and mode_fx=3 then GIFTSEXP=GIFTSEXP+OTHEXP;
+if oth_cat="CAMPING" then PARKEXP=PARKEXP+OTHEXP;
+if oth_cat="SLIP FEE" then PARKEXP=PARKEXP+OTHEXP;
+if oth_cat="RAMP FEE" then PARKEXP=PARKEXP+OTHEXP;
+if oth_cat="BEACH PASS" then PARKEXP=PARKEXP+OTHEXP;
+if oth_cat="HOIST FEE" then PARKEXP=PARKEXP+OTHEXP;
+run;
+
+
+*see if there are any very high values for site access fees which might suggest that anglers were 
+reporting annual or seasonal fees that need to be adjusted;
+proc freq data=out.econtrip;
+tables parkexp;
+run;       
+
+*dataset with site access fees that seem high, send obs greater than or equal to 400 to ACCSP for notes;
+data site_access_fees;
+set out.econtrip;
+if parkexp ge 400;
+run;
+
+*dataset with observations where the days fished are greater than 1+nights;
+data out.days_over_nights;
+set out.econtrip;
+if days>(nights+1) and (status=1 or status=2) and nights ge 0;
+run;
+
+*dataset with observations that are coded as day trips that have nonzero lodging expenditures;
+data out.lodge_exp;
+set out.econtrip;
+if longtrip=1 and lodgexp>0;
+run;
+
+*dataset with observations missing nights for overnight trips;
+data testnightsmiss;
+set out.econtrip;
+if longtrip=2 and (status=1 or status=2) and nights=.;
+run;
+
+*dataset with observations missing longtrip;
+data misslongtrip;
+set out.econtrip;
+if longtrip=. and (status=1 or status=2);
+run;
+
+*look at observations where nights away already is greater than nights away total;
+data out.nightsaway_over_nights;
+set out.econtrip;
+if nights_a>nights and nights ge 1;
+run;
+
+proc sql;
+create table wgtsum as
+select *, sum(wp_int*i_adult) as sum_wp_adult,
+sum(wp_econ) as sum_wp_econ
+from out.econtrip2
+group by year, wave, st, sub_reg, mode_fx, area_x;
+quit;
+
+data wgtsum2;
+set wgtsum;
+if sum_wp_econ ne 0 then do;
+wp_econ2=wp_econ*(sum_wp_adult/sum_wp_econ);
+end;
+wp_adult=wp_int*i_adult;
+run;
+
+proc sort data=wgtsum2;
+by id_code;
+run;
+
+data out.atl_econfinal_2022;
+set wgtsum2;
+sample_wt=wp_econ2;
+drop wp_econ2 sum_wp_adult sum_wp_econ i_adult_econ i_adult wp_econ wp_adult;
+if status=1 or status=2;
+run;
+
+proc sort data=out.atl_econfinal_2022;
+by st id_code;
+run;
+
+*create a  variable indicating whether person is a resident of the intercept state;
+data out.atl_econfinal_res;
+set out.atl_econfinal_2022;
+if st_res = st then res = 1;*RESIDENTS;
+else if st_res ne st then res = 2;*NONRESIDENTS;
+if (st_res = 99 and longtrip=1) then res=1;
+run;
+
+
+*fix observations with longtrip=8;
+data fix_longtrip;
+set out.atl_econfinal_res;
+if longtrip=8 and lodgexp=0 and res=1 then longtrip=1;
+if longtrip=8 and lodgexp>0 then longtrip=2;
+if longtrip=8 and st_res=33 and st=25 then longtrip=1;
+if longtrip=8 and st_res=37 and st=45 then longtrip=1;
+if longtrip=8 and st_res=42 and st=25 then longtrip=1;
+if longtrip=8 and intsite=427 then longtrip=1;
+if longtrip=8 and intsite=19 then longtrip=2;
+if longtrip=8 and st_res=51 and st=45 then longtrip=1;
+if longtrip=8 and intcd=1064 and intsite=900 and intv=2 then longtrip=2;
+run;
+
+
+*fix observations that have longtrip missing when it should be 2;
+data fix_missing_longtrip;
+set fix_longtrip;
+if longtrip=. and lodgexp>0 then longtrip=2;
+if id_code=1804120220818002 then longtrip=2;
+if id_code=1804120220818003 then longtrip=2;
+if id_code=1804120220818004 then longtrip=2;
+run;
+
+*fix observations that have longtrip=2 but should be day trips;
+data fix_longtrip2;
+set fix_missing_longtrip;
+if id_code=1796920220424006 then longtrip=1;
+if id_code=1798920220513004 then longtrip=1;
+if id_code=1775320220108002 then longtrip=1;
+if id_code=1760120221026032 then longtrip=1;
+run;
+
+*fix observations with nights=0 that should be day trips;
+data fix_zero_nights;
+set fix_longtrip2;
+if longtrip=2 and nights=0 and res=1 and lodgexp=0 then longtrip=1;
+if id_code=1799720220521012 then longtrip=1;
+if id_code=1801320220802013 then longtrip=1;
+if id_code=1801320220802014 then longtrip=1;
+if id_code=1106420220531004 then longtrip=1;
+if id_code=1805620221021004 then longtrip=1;
+if id_code=1805620221021005 then longtrip=1;
+if id_code=1778120220506002 then longtrip=1;
+if id_code=1801320220909001 then longtrip=1;
+if id_code=1801320220909002 then longtrip=1;
+if id_code=1793220220726011 then longtrip=1;
+run;
+
+data out.intercept_final_atl;
+set  fix_zero_nights;
+license=0;
+if longtrip=. then longtrip=1;
+if longtrip=1 and lodgexp>0 then longtrip=2;
+if longtrip=1 and days=. then days=1;* the survey was coded to have days missing if longtrip=1;
+if primfish=-1 then primfish=.; *fix a few observations with negative values for primfish;
+run;
+
+*fix observations with high values for nights that should have been day trips from seasonal residences;
+data fix_nights_30;
+set out.intercept_final_atl;
+if nights=90 and (days=25 or days=2 or days=1 or days=10 or days=8 or days=40 or days=15 or days=36) then do;
+longtrip=1; nights=.; nights_a=.; days=1;
+end;
+if nights=90 and days=20 and (nights_a=30 or nights_a=60) then do;
+longtrip=1; nights=.; nights_a=.; days=1;
+end;
+if nights=90 and days=30 and nights_a=32 then do;
+longtrip=1; nights=.; nights_a=.; days=1;
+end;
+if nights=60 and (days=5 or days=4 or days=30 or days=25 or days=50) then do;
+longtrip=1; nights=.; nights_a=.; days=1;
+end;
+if nights=60 and days=2 and st=36 then do;
+longtrip=1; nights=.; nights_a=.; days=1;
+end;
+if nights=50 or nights=75 or nights=95 or nights=120 or nights=180 then do;
+longtrip=1; nights=.; nights_a=.; days=1;
+end;
+if nights=92 then nights=.;
+run;
+
+
+*recode site access expenditures that are for annual/seasonal passes;
+data fix_parkexp;
+set fix_nights_30;
+if parkexp=400 and intsite=34 then parkexp=parkexp/184;
+if parkexp=600 and intsite=34 then parkexp=parkexp/184;
+if parkexp=1400 then parkexp=parkexp/184;
+if parkexp=900 and intsite=20 then parkexp=parkexp/184;
+if parkexp=900 and intsite=34 then parkexp=parkexp/184;
+if parkexp=875 then parkexp=parkexp/184;
+run; 
+
+*fix a few observations with errors in nights, nights_a, or days;
+data fix_nights;
+set fix_parkexp;
+if id_code=1805120220905030 then do;
+nights=2; nights_a=1;
+end;
+if id_code=1805120220905031 then do;
+nights=2; nights_a=1;
+end;
+if id_code=1766820220713002 then nights=5;
+if id_code=1766820220723010 then days=2;
+run;
+
+*fix observations that incorrectly have nights=0;
+data fix_zero_nights2;
+set fix_nights;
+if id_code=1778020220716006 then nights=2;
+if id_code=1778020220716007 then nights=2;
+if id_code=1772620220429003 then do;
+nights=3; nights_a=1;
+end;
+if id_code=1772620220802002 then nights=2;
+if id_code=1802620220717003 then nights=6;
+if id_code=1798620220225006 then nights=1;
+run;
+
+
+*fix observations that incorrectly have nights missing;
+data fix_missing_nights;
+set fix_zero_nights2;
+if id_code=1796720220806009 then do;
+nights=9; nights_a=2; days=1;
+end;
+if id_code=1774220220810018 then do;
+nights=6; nights_a=5; days=2;
+end;
+if id_code=1793220220802004 then do;
+nights=7; nights_a=5; days=1;
+end;
+if id_code=1798720220318003 then nights=nights_a;
+if id_code=1792620220927002 then nights=days;
+if id_code=1792620220927014 then nights=days;
+if id_code=1792620220927015 then nights=days;
+if id_code=1771520220525007 then nights=nights_a;
+if id_code=1801920221008004 then nights=days;
+if id_code=1784620220626011 then nights=days;
+if id_code=1802720220704001 then nights=days;
+if id_code=1791820220416001 then nights=days;
+if id_code=1791220220221001 then nights=days;
+if id_code=1796220221204008 then nights=days;
+if id_code=1752820220707006 then nights=nights_a;
+if id_code=1800720220807022 then nights=nights_a;
+if id_code=1760120220812001 then nights=nights_a;
+if id_code=1760120221008001 then nights=nights_a;
+if id_code=1760120221008002 then nights=nights_a;
+if id_code=1790720220621001 then nights=days;
+if id_code=1790720220813004 then nights=days;
+if id_code=1790720220820008 then nights=days;
+if id_code=1790720221231001 then nights=nights_a;
+run;
+
+
+*fix observations with longtrip=1 by mistake;
+data fix_longtrip_1;
+set fix_missing_nights;
+if id_code=1764520220709002 then do;
+longtrip=2; nights=1; days=1;
+end;
+run;
+
+*fix observations with longtrip=1 and nonzero lodging expenditures;
+data fix_lodgexp;
+set fix_longtrip_1;
+if longtrip=1 and lodgexp>0 then longtrip=2;
+if id_code=1796320220729001 then do;
+nights=1; days=1; end;
+if id_code=1803720220925010 then do;
+nights=1; days=1; end;
+if id_code=1778120220612001 then do;
+nights=1; days=1; end;
+if id_code=1786420220718001 then do;
+nights=1; days=1; end;
+if id_code=1786420220718002 then do;
+nights=1; days=1; end;
+if id_code=1786420220718003 then do;
+nights=1; days=1; end;
+if id_code=1786420220718004 then do;
+nights=1; days=1; end;
+if id_code=1805320221027001 then do;
+nights=1; days=1; end;
+if id_code=1805320221027002 then do;
+nights=1; days=1; end;
+if id_code=1795020220515014 then do;
+nights=1; days=1; end;
+if id_code=1795020220515015 then do;
+nights=1; days=1; end;
+if id_code=1795020220515016 then do;
+nights=1; days=1; end;
+if id_code=1795020220515017 then do;
+nights=1; days=1; end;
+if id_code=1799920220710001 then do;
+nights=1; days=1; end;
+if id_code=1801620220927002 then do;
+nights=1; days=1; end;
+if id_code=1802220220715003 then do;
+nights=1; days=1; end;
+if id_code=1752820220520016 then do;
+nights=1; days=1; end;
+if id_code=1793220220620008 then do;
+nights=1; days=1; end;
+if id_code=1792920220423007 then do;
+nights=1; days=1; end;
+if id_code=1804020220805003 then do;
+nights=1; days=1; end;
+if id_code=1804020220805004 then do;
+nights=1; days=1; end;
+if id_code=1799920221030001 then do;
+nights=1; days=1; end;
+run;
+
+
+*fix observations with incorrect number of days fished;
+data out.final_atl_2022;
+set fix_lodgexp;
+if id_code=1726320220806009 then days=6;
+if id_code=1796620220630004 then days=3;
+if id_code=1796620220630005 then days=3;
+if id_code=1764520220514005 then days=1;
+if id_code=1760120221119004 then days=1;
+run;
+
+proc freq data=out.final_atl_2022;
+tables days nights longtrip status parkexp guideexp primfish;
+run;
+
+
+*percentage of adults;
+*format mode variable;
+data adult; set out.econtrip;
+FORMAT 	MODE $20.;
+format state3 $char22.;
+  if st = '9' then state3 = 'Connecticut';     
+    if st = '10' then state3 = 'Delaware';                
+    if st = '13' then state3 = 'Georgia';                        
+    if st = '23' then state3 = 'Maine';         
+    if st = '24' then state3 = 'Maryland';         
+    if st = '25' then state3 = 'Massachusetts';      
+    if st = '33' then state3 = 'New Hampshire';   
+    if st = '34' then state3= 'New Jersey';      
+    if st = '36' then state3 = 'New York';        
+    if st = '37' then state3 = 'North Carolina';  
+    if st = '44' then state3 = 'Rhode Island';    
+    if st = '45' then state3 = 'South Carolina';  
+    if st = '51' then state3 = 'Virginia';  
+if st_res = st then res = 1;*RESIDENTS;
+else if st_res ne st then res = 2;*NONRESIDENTS;
+if st_res=. then res=.;
+if mode_fx in ('1' '2' '3') then mode = 'Shore'; 
+else if mode_fx in ('4','5','6') then mode = 'For-Hire';
+else if mode_fx in ('7','8') then mode = 'Private Boat';
+keep st state3 sub_reg mode status wp_int mode_fx res; 
+run;
+
+proc sort data=adult;
+by state3 mode; 
+run;
+
+proc freq data= adult;
+by state3 mode;
+tables status/ noprint outcum out=adultPer;
+weight wp_int;
+run;
+
+data out.atl_adult_2022;
+set adultper;
+if status=4;
+adult_per=(100-percent)/100;
+adult_per=round(adult_per,.01);
+keep state3 mode adult_per;
+run;

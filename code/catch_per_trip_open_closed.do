@@ -12,10 +12,58 @@
 		
 *A) 
 
-set seed $seed
+global input_dir "E:\Lou_projects\new_mrip_data"
+global output_dir "C:\Users\andrew.carr-harris\Desktop\Git\recreational-fishery-choice\data"
+
+global yearlist  2024 2025 2026
+global wavelist 1 2 3 4 5 6
+					   
+/*catchlist -- this assembles then names of files that are needed in the catchlist */
+/*Check to see if the file exists */	/* If the file exists, add the filename to the list if there are observations */
+global catchlist
+foreach year of global yearlist{
+	foreach wave of global wavelist{
+	capture confirm file "catch_`year'`wave'.dta"
+	if _rc==0{
+		use "catch_`year'`wave'.dta", clear
+		quietly count
+		scalar tt=r(N)
+		if scalar(tt)>0{
+			global catchlist "$catchlist "catch_`year'`wave'.dta" " 
+		}
+		else{
+		}
+	}
+	else{
+	}
+	
+}
+}
+
+/*Triplist -- this assembles then names of files that are needed in the Triplist */
+/*Check to see if the file exists */	/* If the file exists, add the filename to the list if there are observations */
+global triplist
+foreach year of global yearlist{
+	foreach wave of global wavelist{
+	capture confirm file "trip_`year'`wave'.dta"
+	if _rc==0{
+		use "trip_`year'`wave'.dta", clear
+		quietly count
+		scalar tt=r(N)
+		if scalar(tt)>0{
+			global triplist "$triplist "trip_`year'`wave'.dta" " 
+		}
+		else{
+		}
+	}
+	else{
+	}
+	
+}
+}
 
 * Pull in MRIP data
-cd $misc_data_cd
+cd $input_dir
 
 clear
 mata: mata clear
@@ -57,7 +105,7 @@ replace state="NH" if st==33
 * Ensure only relevant states 
 keep if inlist(st, 23, 33, 25)
 
-keep if (year==2024 & inlist(wave, 3, 4, 5, 6)) | ( year==2025 & inlist(wave, 1, 2, 3, 4, 5, 6)) 
+keep if (year==2024 & inlist(wave, 3, 4, 5, 6)) | ( year==2025 & inlist(wave, 1, 2)) 
  
 gen st2 = string(st,"%02.0f")
 
@@ -86,7 +134,7 @@ replace common_dom="ATLCO"  if inlist(prim1_common, "haddock")
 
 *New MRIP site allocations
 preserve 
-import delimited using "$misc_data_cd/MRIP_COD_ALL_SITE_LIST.csv", clear 
+import delimited using "E:\Lou_projects\groundfishRDM\2027_mgt_cycle\miscellaneous/MRIP_COD_ALL_SITE_LIST.csv", clear 
 keep if inlist(state, "MA", "ME")
 keep state intsite nmfs_stock_area nmfs_stat_area
 sort intsite nmfs_stock_area  
@@ -107,8 +155,14 @@ replace area_s=nmfs_stock_area if inlist(st2, "25", "23")
 
 tostring wave, gen(wv2)
 tostring year, gen(yr2)
+gen date = substr(id_code, 6, 8)
+gen month1 = substr(date, 5, 2)
+gen day1 = substr(date, 7, 2)
+drop if inlist(day1, "9x", "xx")
+destring day1, replace
 
-gen my_dom_id_string=area_s+"_"+month+"_"+mode1+"_"+common_dom
+		
+gen my_dom_id_string=area_s+"_"+month1+"_"+common_dom
 
 * Define the list of species to process
 local species "atlanticcod haddock"
@@ -157,7 +211,7 @@ keep if count_obs1==1 // This keeps only one record for trips with catch of mult
 
 order strat_id psu_id id_code no_dup my_dom_id_string count_obs1 common
 
-replace my_dom_id_string=month+"_"+mode1+"_"+area_s+"_"+common_dom
+replace my_dom_id_string=month1+"_"+area_s+"_"+common_dom
 
 svyset psu_id [pweight= wp_int], strata(strat_id) singleunit(certainty)
 
@@ -219,8 +273,7 @@ keep if !strmatch(my, "*XX*")==1
 
 split my, parse(_)
 rename my_dom_id_string1 month 
-rename my_dom_id_string2 mode 
-drop my_dom_id_string3 my_dom_id_string4 my_dom_id_string
+drop my_dom_id_string3 my_dom_id_string2 my_dom_id_string
 keep if strmatch(varname, "*cat*")==1
 
 gen trip_type = "all_gf"
@@ -274,7 +327,7 @@ replace state="NH" if st==33
 keep if inlist(st, 23, 33, 25)
 
 
-keep if (year==2024 & inlist(wave, 3, 4, 5, 6)) | (year==2025 & inlist(wave, 1, 2, 3, 4, 5, 6))
+keep if (year==2024 & inlist(wave, 3, 4, 5, 6)) | ( year==2025 & inlist(wave, 1, 2)) 
  
 gen st2 = string(st,"%02.0f")
 
@@ -303,7 +356,7 @@ replace common_dom="ATLCO"  if inlist(prim1_common, "haddock")
 
 *New MRIP site allocations
 preserve 
-import delimited using "$misc_data_cd/MRIP_COD_ALL_SITE_LIST.csv", clear 
+import delimited using "E:\Lou_projects\groundfishRDM\2027_mgt_cycle\miscellaneous/MRIP_COD_ALL_SITE_LIST.csv", clear 
 keep if inlist(state, "MA", "ME")
 keep state intsite nmfs_stock_area nmfs_stat_area
 sort intsite nmfs_stock_area  
@@ -324,9 +377,18 @@ replace area_s=nmfs_stock_area if inlist(st2, "25", "23")
 
 tostring wave, gen(wv2)
 tostring year, gen(yr2)
-gen season="open" if inlist(month, "09","10") //cod open only in September/October
+
+
+gen date = substr(id_code, 6, 8)
+gen month1 = substr(date, 5, 2)
+gen day1 = substr(date, 7, 2)
+drop if inlist(day1, "9x", "xx")
+destring day1, replace
+
+
+gen season="open" if inlist(month1, "09","10") //cod open only in September/October
 replace season="closed" if season==""
-gen my_dom_id_string=season+"_"+mode1+"_"+area_s+"_"+common_dom
+gen my_dom_id_string=season+"_"+area_s+"_"+common_dom
 
 * Define the list of species to process
 local species "atlanticcod haddock"
@@ -374,7 +436,7 @@ keep if count_obs1==1 // This keeps only one record for trips with catch of mult
 
 order strat_id psu_id id_code no_dup my_dom_id_string count_obs1 common
 
-replace my_dom_id_string=season+"_"+mode1+"_"+area_s+"_"+common_dom
+replace my_dom_id_string=season+"_"+area_s+"_"+common_dom
 
 svyset psu_id [pweight= wp_int], strata(strat_id) singleunit(certainty)
 
@@ -441,14 +503,130 @@ keep if !strmatch(my, "*XX*")==1
 
 split my, parse(_)
 rename my_dom_id_string1 season 
-rename my_dom_id_string2 mode 
-drop my_dom_id_string3 my_dom_id_string4 my_dom_id_string
+drop my_dom_id_string3 my_dom_id_string2 my_dom_id_string
 keep if strmatch(varname, "*cat*")==1
 
 gen trip_type = "all_gf"
 
-tempfile season_gf
-save `season_gf', replace 
+*tempfile season_gf
+*save `season_gf', replace 
+
+
+
+*append using `monthly_trip_cats'
+*append using `season_gf'
+append using `monthly'
+
+replace month=season if month==""
+
+replace trip_type="ct_codhadd" if trip_type=="all_gf"
+replace trip_type="t_cod" if trip_type=="1"
+replace trip_type="t_hadd" if trip_type=="2"
+replace trip_type="c_coddhadd" if trip_type=="3"
+
+* After append/cleaning
+replace trip_type = "All cod/haddock trips" if trip_type=="ct_codhadd"
+replace trip_type = "Targeted cod"          if trip_type=="t_cod"
+replace trip_type = "Targeted haddock"      if trip_type=="t_hadd"
+replace trip_type = "Caught/not targeted"   if trip_type=="c_coddhadd"
+
+gen species = ""
+replace species = "Cod"     if strpos(varname,"cod_")
+replace species = "Haddock" if strpos(varname,"hadd_")
+
+gen catch_type = ""
+replace catch_type = "Total catch" if strpos(varname,"_cat")
+replace catch_type = "Harvest"     if strpos(varname,"_keep")
+replace catch_type = "Releases"    if strpos(varname,"_rel")
+
+/*
+label define modelbl 1 "For-hire" 2 "Private"
+gen mode_id = .
+replace mode_id = 1 if mode=="fh"
+replace mode_id = 2 if mode=="pr"
+label values mode_id modelbl
+*/
+* Keep only Apr-Nov for monthly plots
+gen monthly = inlist(month,"04","05","06","07","08","09","10","11")
+
+gen period_order = .
+replace period_order = real(month) if monthly
+replace period_order = 13 if month=="closed"
+replace period_order = 14 if month=="open"
+
+* Offset points within month/season by trip type
+/*
+gen offset = .
+replace offset = -0.24 if trip_type=="All cod/haddock trips"
+replace offset = -0.08 if trip_type=="Targeted cod"
+replace offset =  0.08 if trip_type=="Targeted haddock"
+replace offset =  0.24 if trip_type=="Caught/not targeted"
+
+gen xplot = period_order + offset
+*/
+gen xplot = period_order 
+
+gen period_lab = month
+replace period_lab = "Closed" if month=="closed"
+replace period_lab = "Open"   if month=="open"
+
+gr drop _all
+
+levelsof species, local(species_list)
+
+foreach sp of local species_list {
+
+
+        preserve
+        keep if species=="`sp'" /*& mode=="`m'"*/ & catch_type=="Total catch"
+
+        * Monthly stratification only
+        twoway ///
+            (rcap ll95 ul95 xplot if inrange(period_order,4,11) & trip_type=="All cod/haddock trips", ///
+                lcolor(navy)) ///
+            (scatter mean xplot if inrange(period_order,4,11) & trip_type=="All cod/haddock trips", ///
+                 mcolor(navy)) , ///
+            xlabel(4 "Apr" 5 "May" 6 "Jun" 7 "Jul" 8 "Aug" 9 "Sep" 10 "Oct" 11 "Nov") ///
+            xscale(range(3.6 11.4)) ///
+            ytitle("Mean catch-per-trip") ///
+            xtitle("") ylab(#8)  ///
+            title("`sp' catch-per-trip FY24: monthly", size(medium)) ///
+            legend(off) ///
+            name(g_`sp'_monthly, replace)
+
+        * Open/closed stratification only
+        twoway ///
+            (rcap ll95 ul95 xplot if inrange(period_order,13,14) & trip_type=="All cod/haddock trips", ///
+                lcolor(navy)) ///
+            (scatter mean xplot if inrange(period_order,13,14) & trip_type=="All cod/haddock trips", ///
+                 mcolor(navy)), ///
+            xlabel(13 "Closed" 14 "Open") ///
+            xscale(range(12.6 14.4)) ///
+            ytitle("Mean catch-per-trip") ///
+            xtitle("") ylab(#8) ///
+            title("`sp' catch-per-trip FY24: cod season", size(medium)) ///
+            legend(off) ///
+            name(g_`sp'_season, replace)
+
+        restore
+  
+}
+
+gr combine g_Cod_monthly g_Cod_season ///
+        g_Haddock_monthly g_Haddock_season, ///
+        cols(2) title("Mean catch-per-trip")  name(gc_monthly, replace) ycommon
+
+		
+		
+
+
+		
+		
+		
+		
+		
+		
+		
 
 
 
@@ -911,136 +1089,3 @@ rename my_dom_id_string3 trip_type
 drop  my_dom_id_string
 keep if strmatch(varname, "*cat*")==1
 
-
-append using `monthly_trip_cats'
-append using `season_gf'
-append using `monthly'
-
-replace month=season if month==""
-replace trip_type="ct_codhadd" if trip_type=="all_gf"
-replace trip_type="t_cod" if trip_type=="1"
-replace trip_type="t_hadd" if trip_type=="2"
-replace trip_type="c_coddhadd" if trip_type=="3"
-
-* After append/cleaning
-replace trip_type = "All cod/haddock trips" if trip_type=="ct_codhadd"
-replace trip_type = "Targeted cod"          if trip_type=="t_cod"
-replace trip_type = "Targeted haddock"      if trip_type=="t_hadd"
-replace trip_type = "Caught/not targeted"   if trip_type=="c_coddhadd"
-
-gen species = ""
-replace species = "Cod"     if strpos(varname,"cod_")
-replace species = "Haddock" if strpos(varname,"hadd_")
-
-gen catch_type = ""
-replace catch_type = "Total catch" if strpos(varname,"_cat")
-replace catch_type = "Harvest"     if strpos(varname,"_keep")
-replace catch_type = "Releases"    if strpos(varname,"_rel")
-
-label define modelbl 1 "For-hire" 2 "Private"
-gen mode_id = .
-replace mode_id = 1 if mode=="fh"
-replace mode_id = 2 if mode=="pr"
-label values mode_id modelbl
-
-* Keep only Apr-Nov for monthly plots
-gen monthly = inlist(month,"04","05","06","07","08","09","10","11")
-
-gen period_order = .
-replace period_order = real(month) if monthly
-replace period_order = 13 if month=="closed"
-replace period_order = 14 if month=="open"
-
-* Offset points within month/season by trip type
-gen offset = .
-replace offset = -0.24 if trip_type=="All cod/haddock trips"
-replace offset = -0.08 if trip_type=="Targeted cod"
-replace offset =  0.08 if trip_type=="Targeted haddock"
-replace offset =  0.24 if trip_type=="Caught/not targeted"
-
-gen xplot = period_order + offset
-
-gen period_lab = month
-replace period_lab = "Closed" if month=="closed"
-replace period_lab = "Open"   if month=="open"
-
-levelsof species, local(species_list)
-
-foreach sp of local species_list {
-
-    foreach m in fh pr {
-
-        preserve
-        keep if species=="`sp'" & mode=="`m'" & catch_type=="Total catch"
-
-        * Monthly stratification only
-        twoway ///
-            (rcap ll95 ul95 xplot if inrange(period_order,4,11) & trip_type=="All cod/haddock trips", ///
-                lcolor(navy)) ///
-            (scatter mean xplot if inrange(period_order,4,11) & trip_type=="All cod/haddock trips", ///
-                 mcolor(navy)) ///
-            (rcap ll95 ul95 xplot if inrange(period_order,4,11) & trip_type=="Targeted cod", ///
-                lcolor(maroon)) ///
-            (scatter mean xplot if inrange(period_order,4,11) & trip_type=="Targeted cod", ///
-                 mcolor(maroon)) ///
-            (rcap ll95 ul95 xplot if inrange(period_order,4,11) & trip_type=="Targeted haddock", ///
-                lcolor(forest_green)) ///
-            (scatter mean xplot if inrange(period_order,4,11) & trip_type=="Targeted haddock", ///
-                mcolor(forest_green)) ///
-            (rcap ll95 ul95 xplot if inrange(period_order,4,11) & trip_type=="Caught/not targeted", ///
-                lcolor(dkorange)) ///
-            (scatter mean xplot if inrange(period_order,4,11) & trip_type=="Caught/not targeted", ///
-               mcolor(dkorange)), ///
-            xlabel(4 "Apr" 5 "May" 6 "Jun" 7 "Jul" 8 "Aug" 9 "Sep" 10 "Oct" 11 "Nov") ///
-            xscale(range(3.6 11.4)) ///
-            ytitle("Mean catch-per-trip") ///
-            xtitle("") ///
-            title("`sp' catch-per-trip FY2024/25: `m', monthly", size(medium)) ///
-            legend(order(2 "all cod/haddock trips" ///
-                         4 "targeted cod" ///
-                         6 "targeted haddock" ///
-                         8 "caught/not targeted") ///
-                   rows(2) position(6)) ///
-            name(g_`sp'_`m'_monthly, replace)
-
-        * Open/closed stratification only
-        twoway ///
-            (rcap ll95 ul95 xplot if inrange(period_order,13,14) & trip_type=="All cod/haddock trips", ///
-                lcolor(navy)) ///
-            (scatter mean xplot if inrange(period_order,13,14) & trip_type=="All cod/haddock trips", ///
-                 mcolor(navy)) ///
-            (rcap ll95 ul95 xplot if inrange(period_order,13,14) & trip_type=="Targeted cod", ///
-                lcolor(maroon)) ///
-            (scatter mean xplot if inrange(period_order,13,14) & trip_type=="Targeted cod", ///
-                mcolor(maroon)) ///
-            (rcap ll95 ul95 xplot if inrange(period_order,13,14) & trip_type=="Targeted haddock", ///
-                lcolor(forest_green)) ///
-            (scatter mean xplot if inrange(period_order,13,14) & trip_type=="Targeted haddock", ///
-                 mcolor(forest_green)) ///
-            (rcap ll95 ul95 xplot if inrange(period_order,13,14) & trip_type=="Caught/not targeted", ///
-                lcolor(dkorange)) ///
-            (scatter mean xplot if inrange(period_order,13,14) & trip_type=="Caught/not targeted", ///
-                mcolor(dkorange)), ///
-            xlabel(13 "Closed" 14 "Open") ///
-            xscale(range(12.6 14.4)) ///
-            ytitle("Mean catch-per-trip") ///
-            xtitle("") ///
-            title("`sp' catch-per-trip FY2024/25: `m', cod season", size(medium)) ///
-            legend(order(2 "all cod/haddock trips" ///
-                         4 "targeted cod" ///
-                         6 "targeted haddock" ///
-                         8 "caught/not targeted") ///
-                   rows(2) position(6)) ///
-            name(g_`sp'_`m'_season, replace)
-
-        restore
-    }
-}
-
-grc1leg g_Cod_fh_monthly g_Cod_pr_monthly ///
-        g_Haddock_fh_monthly g_Haddock_pr_monthly, ///
-        cols(2) title("Mean catch-per-trip by month")  name(gc_monthly, replace)
-
-grc1leg g_Cod_fh_season g_Cod_pr_season ///
-        g_Haddock_fh_season g_Haddock_pr_season, ///
-        cols(2) title("Mean catch-per-trip by cod season")  name(gc_season, replace)

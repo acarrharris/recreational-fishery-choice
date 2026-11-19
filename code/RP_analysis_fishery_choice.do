@@ -1,6 +1,6 @@
 
 
-cd "C:\Users\andrew.carr-harris\Desktop\MRIP_data"
+cd "E:\Lou_projects\mrip_data"
 
 clear
 tempfile master
