@@ -50,3 +50,6 @@ rsconnect/
 
 # data and output files 
 data/
+
+# RDM integration data files 
+RDM_integrate/*.dta
