@@ -67,6 +67,7 @@ foreach yr of local yrz {
         replace common       = subinstr(lower(common), " ", "", .)
         replace prim1_common = subinstr(lower(prim1_common), " ", "", .)
         replace prim2_common = subinstr(lower(prim2_common), " ", "", .)
+		replace prim1_common="stripedbass" if (prim1_common=="atlanticmackerel" & prim2_common=="stripedbass")
 
         drop _merge
 
@@ -104,7 +105,7 @@ foreach yr of local yrz {
         replace area_s = nmfs_stock_area if inlist(st2, "25", "23")
 
 
-        keep strat_id psu_id id_code  area_s mode1 wp_int year state wave prim1_common prim2_common hrsf area ffdays2 ffdays12 party boat_hrs dist gear prim1 prim2 area_x
+        keep strat_id psu_id id_code  area_s mode1 wp_int year state wave prim1_common prim2_common hrsf area ffdays2 ffdays12 party boat_hrs dist gear prim1 prim2 area_x mode_fx
         duplicates drop
 
         gen date_string = substr(id_code, 6, 8)
@@ -163,9 +164,10 @@ save "$output_dir\prim2.dta", replace
 restore
 
 drop prim1 prim2
-
-replace prim1_common="tuna" if inlist(prim1_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
-replace prim2_common="tuna" if inlist(prim2_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
+drop mode1
+destring mode_fx, gen(mode) 
+*replace prim1_common="tuna" if inlist(prim1_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
+*replace prim2_common="tuna" if inlist(prim2_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 
 save "$output_dir/trip_data.dta", replace 
 

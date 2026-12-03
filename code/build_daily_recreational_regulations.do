@@ -62,7 +62,7 @@ format date %td
 drop state_id mode_id ndays
 order date year state mode
 sort date state mode
-keep if yea>=2010
+keep if year>=2010
 keep if inlist(state, "ME", "MA", "NH")
 drop if mode=="shore"
 tempfile base
@@ -99,7 +99,7 @@ save `tautog', replace
 
 import delimited using "$input_dir/bluefin_tuna_regulation_intervals.csv", clear varnames(1) stringcols(_all)
 destring year, replace 
-replace species="tuna"
+replace species="bluefintuna"
 tempfile bluefin_tuna
 save `bluefin_tuna', replace 
 
@@ -302,6 +302,82 @@ order species year state mode start_month start_day end_month end_day min_size m
 tempfile little_tunny
 save `little_tunny', replace
 
+
+*------------------------------------------------------------
+* Bonito
+*
+* Open all year
+* No minimum size
+* No maximum size
+* No possession limit
+*
+* MA implemented size/bag restrictions in 2026,
+* outside the 2002-2025 analysis period.
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "atlanticbonito"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size  = ""
+gen  max_size  = ""
+gen  bag_limit = ""
+
+gen  priority = "1"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Web search"
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile atlanticbonito
+save `atlanticbonito', replace
+
+
+*------------------------------------------------------------
+* Combine littletunny & bonito - same regs, often caught together
+*
+* Open all year
+* No minimum size
+* No maximum size
+* No possession limit
+*
+* MA implemented size/bag restrictions in 2026,
+* outside the 2002-2025 analysis period.
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "littletunny_bonito"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size  = ""
+gen  max_size  = ""
+gen  bag_limit = ""
+
+gen  priority = "1"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Web search"
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile littletunny_bonito
+save `littletunny_bonito', replace
+
+
+
 *------------------------------------------------------------
 * Pollock and Acadian redfish
 *
@@ -394,6 +470,80 @@ order species year state mode start_month start_day end_month end_day min_size m
 tempfile acadian_redfish
 save `acadian_redfish', replace
 
+
+
+*------------------------------------------------------------
+* Yellowfin tuna 
+*
+* Minimum size: 27 inches
+* Open all year
+* 3 fish bag limit
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "yellowfintuna"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size = "27"
+gen  max_size = ""
+
+gen  bag_limit = "3"
+
+gen  priority = "1"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Consultation with Cliff Hutt."
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile yellowfintuna
+save `yellowfintuna', replace
+
+
+*------------------------------------------------------------
+* Mackerel  
+*
+* Minimum size: none
+* Open all year
+* 25 fish bag limit - need to update historical time series, 
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "atlanticmackerel"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size = ""
+gen  max_size = ""
+
+gen  bag_limit = "25"
+
+gen  priority = "1"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Web search."
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile atlanticmackerel
+save `atlanticmackerel', replace
+
+
+
+
+
+
 append using  `cod_haddock'
 append using  `little_tunny'
 append using  `pollock'
@@ -405,11 +555,18 @@ append using  `winter_flounder'
 append using  `sf_scup_bsb_blue'
 append using  `striper'
 append using  `tautog'
+append using  `yellowfintuna'
+append using  `atlanticmackerel'
+append using  `atlanticbonito'
+append using  `littletunny_bonito'
 
 keep if inlist(state, "ME", "NH", "MA")
 drop if mode=="shore"
 
-
+							       
+							
+				 			
+							
 * Edit varnames and vars, check for missing years
 replace species="blackseabass" if species=="black_sea_bass"
 replace species="atlanticcod" if species=="cod"
@@ -635,5 +792,21 @@ list, sepby(prim1_common state mode)
 }
 restore
 
+rename prim1_common alt_name
+rename mode reg_mode
+keep state date reg_mode alt_name open
+keep if inlist(reg_mode, "pr", "fh")
 
-save "$output_dir/daily_rec_regulations_2010_2025.dta", replace
+
+rename reg_mode mode1
+isid state date mode1 alt_name
+
+
+keep if (inlist(alt_name, "littletunny_bonito", "atlanticcod", "atlanticmackerel", "blackseabass", "bluefintuna", "bluefish") | ///
+                    inlist(alt_name, "blueshark", "haddock",  "pollock", "scup") | ///
+                    inlist(alt_name, "stripedbass", "summerflounder", "tautog", "winterflounder")) 
+					
+					
+bysort state date mode: assert _N==14
+
+save "$output_dir/daily_rec_regulations_2010_2025_mode.dta", replace

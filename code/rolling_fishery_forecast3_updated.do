@@ -1746,84 +1746,151 @@ twoway ///
 * FULL-SAMPLE MNL: 2010–2025, FOR SUBSEQUENT COUNTERFACTUAL ANALYSIS
 *===============================================================================
 
-use "$input_dir\daily_rec_regulations_2010_2025.dta", clear
-rename prim1_common alt_name
+* Regulations must contain all 16 fisheries for each candidate mode.
+use "$output_dir\daily_rec_regulations_2010_2025_mode.dta", clear
 keep state mode date alt_name open
-keep if inlist(mode, "fh", "pr")
-isid state mode date alt_name
-bysort state mode date: assert _N==15
+assert inlist(mode, 4, 5, 7)
+isid state date mode alt_name
+bysort state date mode: assert _N==16
+bysort state date: assert _N==48
 assert inlist(open, 0, 1)
+
 tempfile regs
 save `regs', replace
 
-use "$input_dir\trip_data.dta", clear
-rename mode1 mode
+* Start with one row per observed trip.
+use "$output_dir\trip_data.dta", clear
+assert inlist(state, "ME", "NH", "MA") if area_s=="WGOM"
+replace prim1_common=prim2_common if prim1_common=="" & prim2_common!=""
+
 gen byte in_sample=(inlist(prim1_common, "atlanticcod", "blackseabass", "bluefish", "blueshark", "haddock", "littletunny") | ///
     inlist(prim1_common, "pollock", "acadianredfish", "scup", "shortfinmako", "stripedbass") | ///
-    inlist(prim1_common, "summerflounder", "tautog", "tuna", "winterflounder")) & inlist(mode, "pr", "fh") & area_s=="WGOM"
-keep if in_sample & inrange(year, 2010, 2025)
+    inlist(prim1_common, "summerflounder", "tautog", "bluefintuna", "yellowfintuna", "winterflounder")) ///
+    & inlist(mode, 4, 5, 7) & area_s=="WGOM"
+
+* Wave-4 test. Switch to the full period after rebuilding availability for all dates.
+keep if in_sample & year==2025 & date>=td(14jul2025) & wave==4
+* keep if in_sample & inrange(year, 2010, 2025)
+
+assert _N>0
 assert year==year(date)
-assert !missing(psu_id, strat_id, id_code, state, mode, date, year)
+assert !missing(psu_id, strat_id, id_code, state, mode, date, year, wp_int)
+assert wp_int>0
 
-* Require regulation coverage for every historical trip before expanding.
-preserve
-use `regs', clear
-keep state mode date
-duplicates drop
-isid state mode date
-tempfile regulation_dates
-save `regulation_dates', replace
-restore
-merge m:1 state mode date using `regulation_dates', keep(master match) generate(reg_match)
-assert reg_match==3
-drop reg_match
+rename mode observed_mode
+isid year state strat_id psu_id id_code
+egen long group=group(year state strat_id psu_id id_code)
 
-* Use regulatory open, not a possibly pre-existing trip-file variable.
+* Bring in fishery × mode rows for each trip's state and date.
 capture drop open
-joinby state mode date using `regs'
-merge m:1 alt_name using "$output_dir\trip_cost_species_codes.dta", keep(master match) generate(cost_code_match)
+joinby state date using `regs', unmatched(master)
+assert _merge==3
+drop _merge
+
+drop if mode==7 & observed_mode!=7
+
+gen byte choice = (prim1_common==alt_name & observed_mode==mode)
+gen str32 alt_key = alt_name+"_"+string(mode)
+encode alt_key, gen(alt)
+
+isid group alt
+bysort group: assert _N==cond(observed_mode==7, 48, 32)
+bysort group: egen byte n_choice = total(choice)
+assert n_choice==1
+drop n_choice
+
+* GLM inputs. mode_fx2 comes from the candidate mode on each row.
+merge m:1 alt_name using "$output_dir\trip_cost_species_codes.dta", ///
+    keep(master match) generate(cost_code_match)
 assert cost_code_match==3
 drop cost_code_match
 
-egen long group=group(psu_id strat_id id_code state mode date year)
-encode alt_name, gen(alt)
-gen byte choice=(prim1_common==alt_name)
-bysort group: assert _N==15
-bysort group: egen byte n_choice=total(choice)
-assert n_choice==1
-drop n_choice
-isid group alt
-
-* Match trip-cost and catch-availability numeric mode coding: fh=1, pr=2.
-destring wave, replace
 destring area_x, replace
-gen byte mode_cost=cond(mode=="fh", 1, 2)
-drop mode
-rename mode_cost mode
-assert !missing(primary_target, mode, area_x, wave)
-
-capture drop state_id mode_id
-capture confirm numeric variable state
+clonevar mode_fx2=mode
+capture confirm variable st
 if _rc {
-    encode state, gen(state_id)
+    gen int st=cond(state=="ME", 23, cond(state=="MA", 25, 33))
 }
-else {
-    clonevar state_id=state
-}
-clonevar mode_id=mode
-assert !missing(state_id, mode_id)
+assert (state=="ME" & st==23) | (state=="MA" & st==25) | (state=="NH" & st==33)
+assert !missing(primary_target, mode_fx2, area_x, st)
 
-* Distinguish PSUs reused across years or strata.
-egen long survey_psu=group(year strat_id psu_id)
+* If you exported the cost estimation support file, check it before scoring.
+* merge m:1 alt_name mode_fx2 using "$output_dir\trip_cost_mode_support.dta", ///
+*     keep(master match) nogen
+* tabulate alt_name mode if missing(cost_cell_n)
+* assert !missing(cost_cell_n)
 
-* This external cost model is held fixed across rolling windows. Its inputs and
-* estimation data must themselves be available at the historical forecast origin.
 estimates use "$output_dir\trip_cost_model.ster"
 predict double predicted_cost, mu
+assert predicted_cost>0 & predicted_cost<.
 gen double predicted_cost100=predicted_cost/100
 
-merge m:1 state date alt_name mode using "$output_dir\availability_state.dta", ///
-    keep(master match) keepusing(catch_avail_14d) generate(avail_match)
+* Use the actual filename of your pooled WGOM export.
+* Its unique key must be date × candidate mode × fishery.
+merge m:1 date mode alt_name using "$output_dir\availability_mode.dta", ///
+    keep(master match)  generate(avail_match)
+
+tabulate mode avail_match, missing
+tabulate mode choice if missing(catch_avail_14d), missing
+gen byte catch_avail_missing=missing(catch_avail_14d)
+browse if avail_match==1
+
+preserve
+gen byte matched = (avail_match==3)
+collapse (max) matched (sum) n_chosen=choice, by(date mode alt_name)
+
+format date %td
+tabulate mode matched, row
+list date mode alt_name n_chosen if matched==0 & n_chosen>0, sepby(mode)
+restore
+
+preserve
+gen byte matched = (avail_match==3)
+collapse (max) matched, by(date mode alt_name)
+collapse (sum) n_matched=matched, by(date mode)
+
+format date %td
+tabulate mode if n_matched==0
+list date mode n_matched if n_matched==0, sepby(mode)
+restore
+
+
+
+preserve
+use "$output_dir/catch_per_trip_data.dta", clear
+
+egen long svy_strat = group(year wave state strat_id)
+egen long svy_psu = group(year wave state strat_id psu_id)
+svyset svy_psu [pweight=wp_int], strata(svy_strat) singleunit(certainty)
+
+foreach s in haddock blackseabass {
+    local d = td(05jul2025)
+    if "`s'"=="blackseabass" local d = td(27aug2025)
+
+    gen byte audit_domain = inrange(date, `d'-14, `d'-1) & mode==4 & ///
+        area_s=="WGOM" & (prim1_common=="`s'" | prim2_common=="`s'")
+
+    display as text "`s', headboat, " %td `d'
+    count if audit_domain
+    count if audit_domain & !missing(catch_`s', wp_int, svy_strat, svy_psu) & wp_int>0
+
+    if r(N)>0 {
+        capture noisily svy, subpop(audit_domain): mean catch_`s'
+        local rc = _rc
+        display as text "Survey estimation return code = `rc'"
+    }
+
+    drop audit_domain
+}
+restore
+
+
+
+
+drop avail_match
+	
+	
+	
 tabulate alt_name avail_match, missing
 drop avail_match
 replace catch_avail_14d=0 if missing(catch_avail_14d)

@@ -67,6 +67,8 @@ foreach yr of local yrz {
         replace common       = subinstr(lower(common), " ", "", .)
         replace prim1_common = subinstr(lower(prim1_common), " ", "", .)
         replace prim2_common = subinstr(lower(prim2_common), " ", "", .)
+		replace prim1_common="stripedbass" if (prim1_common=="atlanticmackerel" & prim2_common=="stripedbass")
+		replace prim1_common="littletunny_bonito" if inlist(prim1_common, "littletunny", "atlanticbonito")		   
 
         drop _merge
 
@@ -103,12 +105,14 @@ foreach yr of local yrz {
         replace area_s = "WGOM" if st2 == "33"
         replace area_s = nmfs_stock_area if inlist(st2, "25", "23")
 
-		replace common = "tuna" if inlist(common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
+		*replace common = "tuna" if inlist(common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 
 		* Top 15 alternatives
 		* Species-specific catch, harvest, and release totals
-		local species atlanticcod blackseabass bluefish blueshark haddock littletunny pollock ///
-			acadianredfish scup shortfinmako stripedbass summerflounder tautog tuna winterflounder
+		local species littletunny_bonito atlanticcod atlanticmackerel blackseabass bluefintuna bluefish blueshark ///
+							haddock pollock scup stripedbass summerflounder tautog winterflounder
+
+
 
 		foreach s of local species {
 			foreach metric in catch claim harvest landing release {
@@ -125,7 +129,9 @@ foreach yr of local yrz {
 		keep if count_obs1==1 // This keeps only one record for trips with catch of multiple species. We have already computed catch of the species of interest above and saved these in a trip-row
 
 
-        keep strat_id psu_id id_code  area_s mode1 wp_int year state wave prim1_common prim2_common hrsf area ffdays2 ffdays12 party boat_hrs dist gear prim1 prim2 area_x catch* claim* harvest* release*
+        keep strat_id psu_id id_code  area_s mode1 wp_int year state wave prim1_common prim2_common ///
+				hrsf area ffdays2 ffdays12 party boat_hrs dist gear prim1 prim2 area_x catch* claim* harvest* release* mode_fx
+				
         duplicates drop
 
         gen date_string = substr(id_code, 6, 8)
@@ -146,134 +152,148 @@ foreach yr of local yrz {
 
 use `master', clear
 
+destring mode_fx, gen(mode)
+*replace prim1_common="tuna" if inlist(prim1_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
+*replace prim1_common=prim2_common if prim1_common=="" & prim2_common!=""
 
-replace prim1_common="tuna" if inlist(prim1_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 
-gen in_sample=(inlist(prim1_common, "atlanticcod", "blackseabass", "bluefish", "blueshark", "haddock", "littletunny") | ///
-                    inlist(prim1_common, "pollock", "acadianredfish", "scup", "shortfinmako", "stripedbass") | ///
-                    inlist(prim1_common, "summerflounder", "tautog", "tuna", "winterflounder")) & ///
+
+gen in_sample=(inlist(prim1_common, "littletunny_bonito", "atlanticcod", "atlanticmackerel", "blackseabass", "bluefintuna", "bluefish") | ///
+                    inlist(prim1_common, "blueshark", "haddock", "pollock", "scup") | ///
+                    inlist(prim1_common, "stripedbass", "summerflounder", "tautog", "winterflounder")) & ///
                    inlist(mode1, "pr", "fh") & area_s=="WGOM"
 
-
+encode mode1, gen(mode2)
 save "$output_dir/catch_per_trip_data.dta", replace 
 		
-		
-use "$output_dir/catch_per_trip_data.dta", clear
 
+		
+		
+		
 * ------------------------------------------------------------------------------
 * Identify state-date-mode combinations needed by the choice model
 * ------------------------------------------------------------------------------
-
-preserve
-keep if in_sample
-keep date state mode1
-duplicates drop
-sort state mode1 date
-tempfile choice_cells
-save `choice_cells', replace
-restore
-
-* ------------------------------------------------------------------------------
-* Set the survey design
-*
-* Including state in these identifiers prevents reused stratum or PSU codes
-* across states from being treated as the same sampling units.
-* ------------------------------------------------------------------------------
-
-egen long svy_strat = group(year wave state strat_id)
-egen long svy_psu   = group(year wave state strat_id psu_id)
-
-svyset svy_psu [pweight=wp_int], strata(svy_strat) singleunit(certainty)
-
-
-local species atlanticcod blackseabass bluefish blueshark haddock ///
-    littletunny pollock acadianredfish scup shortfinmako stripedbass ///
-    summerflounder tautog tuna winterflounder
-	
-foreach s of local species {
-    gen double sqrt_catch_`s'=sqrt(catch_`s')
-    gen byte any_catch_`s'=(catch_`s'>0) if !missing(catch_`s')
-}
-
-
-tempfile mrip_full
-save `mrip_full', replace
-
-* Store the dates required for every state-mode combination
-use `choice_cells', clear
-levelsof state, local(states)
-
-foreach st of local states {
-    foreach m in pr fh {
-        local date_macro dates_`st'_`m'
-        quietly levelsof date if state=="`st'" & mode1=="`m'", local(`date_macro')
-    }
-}
-
-
-*===============================================================================
-* ESTIMATE 14-DAY CATCH, HARVEST, AND RELEASE AVAILABILITY
-*===============================================================================
-
-
-tempfile availability
+clear
+tempfile availability_full
 tempname post_avail
 
-local species atlanticcod blackseabass bluefish blueshark haddock ///
-    littletunny pollock acadianredfish scup shortfinmako stripedbass ///
-    summerflounder tautog tuna winterflounder
+postfile `post_avail' double date byte mode str20 species str12 metric ///
+    double availability availability_se long availability_n ///
+    using `availability_full', replace
 
-*local metrics catch sqrt_catch harvest release claim
-local metrics catch sqrt_catch 
+local species littletunny_bonito atlanticcod atlanticmackerel blackseabass bluefintuna bluefish blueshark ///
+					haddock pollock scup stripedbass summerflounder tautog winterflounder
 
+local lookback 14
 
-* Construct list of survey variables
-local outcome_vars
-foreach metric of local metrics {
+preserve
+u "$output_dir/catch_per_trip_data.dta", clear
+levelsof year, local(yrs) 
+restore
+
+foreach y of local yrs {
+    local prev_y = `y' - 1
+	*local y 2024
+
+    use "$output_dir/catch_per_trip_data.dta", clear
+
+    keep if inlist(year, `y')
+
+    * Build candidate choice dates from the target year only.
+    preserve
+        keep if year == `y' & in_sample == 1 & !missing(date) & ///
+            inlist(mode2, 1, 2)
+        keep date 
+        duplicates drop
+		expand 2
+		bysort date: gen n=_n
+		gen mode2=1 if n==1
+		replace mode2=2 if n==2
+        keep date mode2
+        duplicates drop
+        isid date mode2
+        tempfile choice_cells
+        save `choice_cells', replace
+    restore
+
+    * Build the list of catch outcomes once.
+    local outcome_vars
     foreach s of local species {
-        local outcome_vars `outcome_vars' `metric'_`s'
+        local outcome_vars `outcome_vars' catch_`s'
     }
-}
 
+    use `choice_cells', clear
+	levelsof mode2, local(mds) 
+    foreach m of local mds {
+         levelsof date if mode2 == `m', local(dates_`m')
+    }
 
-* Store results in long format
-postfile `post_avail' double date str2 state str2 mode1 ///
-    str20 species str12 metric double availability availability_se ///
-    long availability_n using `availability', replace
+    use "$output_dir/catch_per_trip_data.dta", clear
+    keep if inlist(year, `y')
+    svyset psu_id [pweight=wp_int], strata(strat_id) singleunit(certainty)
+    egen long survey_cohort = group(year wave)
+    gen byte avail_subpop = 0
+    gen byte keep_cohort = 0
 
-use `mrip_full', clear
-gen byte avail_subpop=0
+    foreach m of local mds {
+        foreach d of local dates_`m' {
+            quietly replace avail_subpop = ///
+                inrange(date, `d' - `lookback', `d' - 1) & ///
+                mode2 == `m' & area_s == "WGOM"
 
-foreach st of local states {
-    foreach m in pr fh {
-        local date_macro dates_`st'_`m'
-
-        foreach d of local `date_macro' {
+            * Count observations and retain only outcomes with data.
+            local active_vars
+            local active_species
             foreach s of local species {
+                quietly count if avail_subpop & ///
+                    !missing(wp_int, catch_`s') & wp_int > 0
+                local n_`s' = r(N)
+                if r(N) > 0 {
+                    local active_vars `active_vars' catch_`s'
+                    local active_species `active_species' `s'
+                }
+            }
 
-                quietly replace avail_subpop = ///
-                    inrange(date, `d'-14, `d'-1) & ///
-                    /*state=="`st'" &*/ mode1=="`m'" & area_s=="WGOM" & ///
-                    (prim1_common=="`s'" | prim2_common=="`s'")
+            * Find the year-wave cohorts represented in this date window.
+            quietly levelsof survey_cohort if avail_subpop, local(cohorts)
+            quietly replace keep_cohort = 0
+            foreach c of local cohorts {
+                quietly replace keep_cohort = 1 if survey_cohort == `c'
+            }
 
-                quietly count if avail_subpop
-                local n=r(N)
+            local rc = 2000
+            if "`active_vars'" != "" & "`cohorts'" != "" {
+                preserve
+                    keep if keep_cohort
+                    capture quietly svy, subpop(avail_subpop): ///
+                        mean `active_vars'
+                    local rc = _rc
 
-                if `n'>0 {
-						capture quietly svy, subpop(avail_subpop): mean catch_`s' sqrt_catch_`s' /*harvest_`s' release_`s' claim_`s'*/
-                    if !_rc {
-                        matrix B=e(b)
-                        matrix V=e(V)
-
-                        foreach metric of local metrics {
-                            local j=colnumb(B, "`metric'_`s'")
-                            local mu=B[1,`j']
-                            local se=sqrt(V[`j',`j'])
-
-                            post `post_avail' (`d') ("`st'") ("`m'") ///
-                                ("`s'") ("`metric'") (`mu') (`se') (`n')
-                        }
+                    if `rc' == 1 {
+                        di as error "Interrupted; stopping the availability loop."
+                        exit 1
                     }
+
+                    foreach s of local species {
+                        local mu = .
+                        local se = .
+                        local n = `n_`s''
+
+                        if `n' > 0 & `rc' == 0 {
+                            local mu = _b[catch_`s']
+                            local se = _se[catch_`s']
+                        }
+
+                        post `post_avail' (`d') (`m') ("`s'") ///
+                            ("catch") (`mu') (`se') (`n')
+                    }
+                restore
+            }
+            else {
+                foreach s of local species {
+                    local n = `n_`s''
+                    post `post_avail' (`d') (`m') ("`s'") ///
+                        ("catch") (.) (.) (`n')
                 }
             }
         }
@@ -281,49 +301,40 @@ foreach st of local states {
 }
 
 postclose `post_avail'
-
-
-use `availability', clear
+use `availability_full', clear
+format date %td
 
 reshape wide availability availability_se availability_n, ///
-    i(date state mode1 species) j(metric) string
+    i(date mode species) j(metric) string
 
+gen mode1="fh" if mode==1
+replace mode1="pr" if mode==2
+drop mode	
 rename availabilitycatch catch_avail_14d
-rename availabilitysqrt_catch   sqrt_catch_avail_14d
+*rename availabilitysqrt_catch   sqrt_catch_avail_14d
 *rename availabilityharvest harvest_avail_14d
 *rename availabilityrelease release_avail_14d
 
 rename availability_secatch catch_avail_se
-rename availability_sesqrt_catch sqrt_catch_avail_se
+*rename availability_sesqrt_catch sqrt_catch_avail_se
 *rename availability_seharvest harvest_avail_se
 *rename availability_serelease release_avail_se
 
 rename availability_ncatch catch_avail_n
-rename availability_nsqrt_catch  sqrt_catch_avail_n
+*rename availability_nsqrt_catch  sqrt_catch_avail_n
 *rename availability_nharvest harvest_avail_n
 *rename availability_nrelease release_avail_n
 
-
 rename species alt_name
-rename mode1 mode_string
-
-gen byte mode=1 if mode_string=="fh"
-replace mode=2 if mode_string=="pr"
-
-drop mode_string
-
 format date %td
-order state date mode alt_name catch_avail_14d  sqrt_catch_avail_14d
+order  date mode alt_name catch_avail_14d  
 
-isid state date mode alt_name
+isid  date mode alt_name
 
 compress
 
 rename catch_avail_se catch_avail_14d_se
 rename catch_avail_n catch_avail_14d_n
-
-rename sqrt_catch_avail_se sqrt_catch_avail_14d_se
-rename sqrt_catch_avail_n sqrt_catch_avail_14d_n
 
 /*
 rename harvest_avail_se harvest_avail_14d_se
@@ -337,5 +348,26 @@ rename availability_seclaim claim_avail_14d_se
 rename availability_nclaim claim_avail_14d_n
 */
 
-save "$output_dir/availability_state.dta", replace
+save "$output_dir/availability_mode.dta", replace
 
+
+
+u "$output_dir/availability_mode.dta", clear 
+replace mode1 = subinstr(lower(mode1), " ", "", .)
+
+replace alt_name="littletunnybonito" if alt_name=="littletunny_bonito"
+gen panel_var=alt_name+"_"+mode1
+
+encode panel_var, gen(panel_var2)
+xtset panel_var2 date
+tsfill, full 
+
+decode panel_var2, gen(panel_var3)
+split panel_var3, parse(_)
+drop mode1 alt_name panel_var panel_var2 panel_var3 
+rename panel_var31 alt_name
+rename panel_var32 mode1
+sort date alt_name mode
+replace alt_name="littletunny_bonito" if alt_name=="littletunnybonito"
+
+save "$output_dir/availability_mode.dta", replace
