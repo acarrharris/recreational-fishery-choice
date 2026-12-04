@@ -34,8 +34,8 @@ foreach yr of local yrz {
         capture confirm file "$input_dir/trip_`yw'.dta"
         if _rc continue
 
-        capture confirm file "$input_dir/catch_`yw'.dta"
-        if _rc continue
+       *capture confirm file "$input_dir/catch_`yw'.dta"
+        *if _rc continue
 
         di as text "Processing year-wave `yw'"
 
@@ -48,7 +48,8 @@ foreach yr of local yrz {
         if r(N) == 0 continue
 
         sort year strat_id psu_id id_code
-        save `tl1', replace
+        /*
+		save `tl1', replace
 		
         use "$input_dir/catch_`yw'.dta", clear
         renvarlab, lower
@@ -62,14 +63,16 @@ foreach yr of local yrz {
 
         use `tl1', clear
         merge 1:m year strat_id psu_id id_code using `cl1', keep(1 3)
-        
+		drop _merge
+
+        */
 		
-        replace common       = subinstr(lower(common), " ", "", .)
+        *replace common       = subinstr(lower(common), " ", "", .)
         replace prim1_common = subinstr(lower(prim1_common), " ", "", .)
         replace prim2_common = subinstr(lower(prim2_common), " ", "", .)
 		replace prim1_common="stripedbass" if (prim1_common=="atlanticmackerel" & prim2_common=="stripedbass")
+		replace prim1_common="littletunny_bonito" if inlist(prim1_common, "littletunny", "atlanticbonito")		   
 
-        drop _merge
 
         keep if inlist(st, 23, 33, 25)
 
@@ -164,10 +167,7 @@ save "$output_dir\prim2.dta", replace
 restore
 
 drop prim1 prim2
-drop mode1
 destring mode_fx, gen(mode) 
-*replace prim1_common="tuna" if inlist(prim1_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
-*replace prim2_common="tuna" if inlist(prim2_common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
 
 save "$output_dir/trip_data.dta", replace 
 

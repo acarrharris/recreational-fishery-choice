@@ -54,10 +54,11 @@ Collapsed fishing mode code
 gen mode1 = "sh" if inlist(mode_fx, "1", "2", "3")
 replace mode1 = "pr" if inlist(mode_fx, "7")
 replace mode1 = "fh" if inlist(mode_fx, "4", "5")
-encode mode1, gen(mode)
 
+gen byte mode2=cond(mode1=="fh",1,cond(mode1=="pr",2,.))
+
+drop mode_asg mode_f mode_fx mode2001
 destring area_x, replace
-destring mode_fx, gen(mode_fx2)
 
 *If prim1_common not specified, but prim2_common is specified, replace prim1_common with prim2_common
 replace prim1_common=prim2_common if prim1_common=="" & prim2_common!=""
@@ -139,7 +140,7 @@ gen gom=1 if area_s=="WGOM"
 replace gom=0 if area_s!="WGOM"
 
 encode prim1_common, gen(primary_target)
-svy, subpop(if in_sample_cost==1 & merge_econ==3): glm cost ib12.primary_target##i.mode, family(gamma) link(log)
+svy, subpop(if in_sample_cost==1 & merge_econ==3): glm cost ib12.primary_target##i.mode2, family(gamma) link(log)
 
 estimates store cost_model
 estimates save "$output_dir\trip_cost_model.ster", replace
@@ -147,13 +148,13 @@ estimates save "$output_dir\trip_cost_model.ster", replace
 preserve
 keep if e(sample) & in_sample_cost==1 & merge_econ==3 & sample_weight>0 & sample_weight<.
 rename prim1_common alt_name
-contract alt_name mode, freq(cost_cell_n)
-isid alt_name mode
+contract alt_name mode1 mode2, freq(cost_cell_n)
+isid alt_name mode2
 save "$output_dir/trip_cost_mode_support.dta", replace
 restore
 			 
 preserve
-keep if e(sample) & in_sample_cost==1 & merge_econ==3 & sample_weight>0 & sample_weight<.
+*keep if e(sample) & in_sample_cost==1 & merge_econ==3 & sample_weight>0 & sample_weight<.
 keep prim1_common primary_target
 duplicates drop
 rename prim1_common alt_name

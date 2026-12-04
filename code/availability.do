@@ -69,6 +69,7 @@ foreach yr of local yrz {
         replace prim2_common = subinstr(lower(prim2_common), " ", "", .)
 		replace prim1_common="stripedbass" if (prim1_common=="atlanticmackerel" & prim2_common=="stripedbass")
 		replace prim1_common="littletunny_bonito" if inlist(prim1_common, "littletunny", "atlanticbonito")		   
+		replace common="littletunny_bonito" if inlist(common, "littletunny", "atlanticbonito")		   
 
         drop _merge
 
@@ -367,7 +368,9 @@ split panel_var3, parse(_)
 drop mode1 alt_name panel_var panel_var2 panel_var3 
 rename panel_var31 alt_name
 rename panel_var32 mode1
-sort date alt_name mode
+sort date alt_name mode1
 replace alt_name="littletunny_bonito" if alt_name=="littletunnybonito"
+
+gen byte mode2=cond(mode1=="fh",1,cond(mode1=="pr",2,.))
 
 save "$output_dir/availability_mode.dta", replace
