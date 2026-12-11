@@ -71,6 +71,9 @@ foreach yr of local yrz {
 		replace prim1_common="littletunny_bonito" if inlist(prim1_common, "littletunny", "atlanticbonito")		   
 		replace common="littletunny_bonito" if inlist(common, "littletunny", "atlanticbonito")		   
 
+		replace prim1_common="redpolshakecusk" if inlist(prim1_common,"acadianredfish", "pollock", "silverhake", "cusk")	
+		replace common="redpolshakecusk" if inlist(common, "acadianredfish", "pollock", "silverhake", "cusk")	 
+
         drop _merge
 
         keep if inlist(st, 23, 33, 25)
@@ -106,14 +109,15 @@ foreach yr of local yrz {
         replace area_s = "WGOM" if st2 == "33"
         replace area_s = nmfs_stock_area if inlist(st2, "25", "23")
 
-		*replace common = "tuna" if inlist(common, "bigeyetuna", "bluefintuna", "tunagenus", "yellowfintuna")
-
 		* Top 15 alternatives
 		* Species-specific catch, harvest, and release totals
+		/*local species littletunny_bonito atlanticcod atlanticmackerel blackseabass bluefintuna bluefish blueshark ///
+							haddock pollock scup stripedbass summerflounder tautog winterflounder ///
+							silverhake cusk acadianredfish shortfinmako*/
+
 		local species littletunny_bonito atlanticcod atlanticmackerel blackseabass bluefintuna bluefish blueshark ///
-							haddock pollock scup stripedbass summerflounder tautog winterflounder
-
-
+							haddock scup stripedbass summerflounder tautog winterflounder ///
+							shortfinmako redpolshakecusk
 
 		foreach s of local species {
 			foreach metric in catch claim harvest landing release {
@@ -160,8 +164,10 @@ destring mode_fx, gen(mode)
 
 
 gen in_sample=(inlist(prim1_common, "littletunny_bonito", "atlanticcod", "atlanticmackerel", "blackseabass", "bluefintuna", "bluefish") | ///
-                    inlist(prim1_common, "blueshark", "haddock", "pollock", "scup") | ///
-                    inlist(prim1_common, "stripedbass", "summerflounder", "tautog", "winterflounder")) & ///
+                    inlist(prim1_common, "blueshark", "haddock", "scup") | ///
+                    inlist(prim1_common, "stripedbass", "summerflounder", "tautog", "winterflounder") | ///
+						inlist(prim1_common, "shortfinmako") | ///
+						inlist(prim1_common, "redpolshakecusk")) & ///
                    inlist(mode1, "pr", "fh") & area_s=="WGOM"
 
 encode mode1, gen(mode2)
@@ -183,7 +189,9 @@ postfile `post_avail' double date byte mode str20 species str12 metric ///
     using `availability_full', replace
 
 local species littletunny_bonito atlanticcod atlanticmackerel blackseabass bluefintuna bluefish blueshark ///
-					haddock pollock scup stripedbass summerflounder tautog winterflounder
+					haddock  scup stripedbass summerflounder tautog winterflounder ///
+							shortfinmako redpolshakecusk
+
 
 local lookback 14
 

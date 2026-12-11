@@ -407,14 +407,15 @@ gen cumulative_prop = sum(prop)
 gen rank = _n
 drop total
 
-/*
+
 collapse (sum) dtrip, by(species mode)
 egen total_dtrip = total(dtrip), by(mode)
 gen prop = dtrip / total_dtrip
 gsort mode -dtrip
 by mode: gen cumulative_prop = sum(prop)
-gen rank = _n
+bysort mode: gen rank = _n
 drop total
+keep if rank<=15
 
 
 collapse (sum) dtrip, by(species year)

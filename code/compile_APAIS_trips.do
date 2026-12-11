@@ -48,30 +48,13 @@ foreach yr of local yrz {
         if r(N) == 0 continue
 
         sort year strat_id psu_id id_code
-        /*
-		save `tl1', replace
-		
-        use "$input_dir/catch_`yw'.dta", clear
-        renvarlab, lower
-        keep if year == `yr' & wave == `wave'
-        count
-        if r(N) == 0 continue
-
-        sort year strat_id psu_id id_code
-        replace common = subinstr(lower(common), " ", "", .)
-        save `cl1', replace
-
-        use `tl1', clear
-        merge 1:m year strat_id psu_id id_code using `cl1', keep(1 3)
-		drop _merge
-
-        */
 		
         *replace common       = subinstr(lower(common), " ", "", .)
         replace prim1_common = subinstr(lower(prim1_common), " ", "", .)
         replace prim2_common = subinstr(lower(prim2_common), " ", "", .)
 		replace prim1_common="stripedbass" if (prim1_common=="atlanticmackerel" & prim2_common=="stripedbass")
 		replace prim1_common="littletunny_bonito" if inlist(prim1_common, "littletunny", "atlanticbonito")		   
+		replace prim1_common="redpolshakecusk" if inlist(prim1_common, "acadianredfish", "pollock", "silverhake", "cusk")	 
 
 
         keep if inlist(st, 23, 33, 25)
@@ -79,7 +62,6 @@ foreach yr of local yrz {
         count
         if r(N) == 0 continue
 
-		* classify trips
       
         tostring wave, gen(w2)
         tostring year, gen(year2)
@@ -99,7 +81,7 @@ foreach yr of local yrz {
         drop if inlist(day1, "9x", "xx")
         destring day1, replace
 		
-
+		* identify GoM trips 
         merge m:1 intsite state using `mrip_sites', keep(1 3)
         drop _merge
 

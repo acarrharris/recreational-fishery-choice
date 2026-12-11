@@ -6,7 +6,9 @@ global output_dir "C:\Users\andrew.carr-harris\Desktop\Git\recreational-fishery-
 
 global yearlist  2011 2017 2022 
 global wavelist 1 2 3 4 5 6
-					   
+
+cd $input_dir 
+
 /*catchlist -- this assembles then names of files that are needed in the catchlist */
 /*Check to see if the file exists */	/* If the file exists, add the filename to the list if there are observations */
 global catchlist
@@ -56,7 +58,6 @@ foreach year of global yearlist{
 
 * Pull in MRIP data
 	
-global input_dir "E:\Lou_projects\new_mrip_data"
 cd $input_dir
 
 clear
@@ -64,11 +65,7 @@ mata: mata clear
 
 dsconcat $triplist
 sort year strat_id psu_id id_code
-*replace common=subinstr(lower(common)," ","",.)
 replace var_id=strat_id if strmatch(var_id,"")
-
-*gen state = "MA" if st == 25
-*keep if state=="MA"
 keep if inlist(st, 9,10,13,23,24,25,33,34,36,37,44,45,51)
 drop if month=="99"
 drop if strmatch(id_code, "*x*")==1
@@ -101,6 +98,7 @@ save `data2017', replace
 
 
 u "E:\Lou_projects\NOAA_exp_svy_data\trip_master_final.dta", clear 
+drop *exp1 *exp2 exp* *per
 rename species1 prim1
 rename species2 prim2
 renvarlab *, lower
@@ -108,28 +106,11 @@ gen econ=1
 gen int exp_survey_year = 2011
 
 
-local vars afuelexp   arentexp      ptransexp   lodgexp  grocexp   restexp   baitexp   iceexp    parkexp   bfuelexp   brentexp   guideexp   crewexp   procexp feesexp    giftsexp
-foreach v of local vars{
-	replace `v'= `v'2 if `v'==. & `v'2!=.
-}
 
-keep `varlist'
 
 append using `data2017'
 append using `data2022'
 keep if inlist(st, 9,10,13,23,24,25,33,34,36,37,44,45,51)
-
-
-egen cost=rowtotal(afuelexp   arentexp      ptransexp   lodgexp  grocexp   restexp   baitexp   iceexp    parkexp   bfuelexp   brentexp   guideexp   crewexp   procexp feesexp    giftsexp)
-/*
-egen cost1=rowtotal(afuelexp1 arentexp1  ptransexp1 lodgexp1 grocexp1 restexp1 baitexp1 iceexp1 parkexp1  bfuelexp1 brentexp1 guideexp1 crewexp1 procexp1 feesexp1 giftsexp1  )
-egen cost2=rowtotal(afuelexp2 arentexp2  ptransexp2 lodgexp2 grocexp2 restexp2 baitexp2 iceexp2 parkexp2  bfuelexp2 brentexp2 guideexp2 crewexp2 procexp2 feesexp2 giftsexp2  )
-
-egen cost_nmissing=rowmiss(afuelexp   arentexp      ptransexp   lodgexp  grocexp   restexp   baitexp   iceexp    parkexp   bfuelexp   brentexp   guideexp   crewexp   procexp feesexp    giftsexp)
-egen cost1_nmissing=rowmiss(afuelexp1 arentexp1  ptransexp1 lodgexp1 grocexp1 restexp1 baitexp1 iceexp1 parkexp1  bfuelexp1 brentexp1 guideexp1 crewexp1 procexp1 feesexp1 giftsexp1  )
-egen cost2_nmissing=rowmiss(afuelexp2 arentexp2  ptransexp2 lodgexp2 grocexp2 restexp2 baitexp2 iceexp2 parkexp2  bfuelexp2 brentexp2 guideexp2 crewexp2 procexp2 feesexp2 giftsexp2  )
-*/
-
 
 keep `varlist'
 
@@ -158,10 +139,14 @@ replace bfuelexp = . if mode == "Shore"
 replace crewexp  = . if mode == "Shore"
 replace guideexp = . if mode == "Shore"
 replace brentexp = . if mode == "Shore"
+
+
+
 * End Sabrina's code recommendation
 
-mvencode afuelexp arentexp ptransexp lodgexp grocexp restexp baitexp iceexp parkexp bfuelexp brentexp guideexp crewexp procexp feesexp giftsexp  , mv(0) override
-egen total_cost=rowtotal(afuelexp arentexp ptransexp lodgexp grocexp restexp baitexp iceexp parkexp bfuelexp brentexp guideexp crewexp procexp feesexp giftsexp  ) 
+
+
+
 
 local exp_vars
 foreach v in year wave month mode  cnty intsite  {
@@ -174,8 +159,7 @@ foreach v in year wave month mode  cnty intsite  {
 
 rename sample_wt exp_weight_delivered
 
-keep id_code total_cost exp_survey_year `exp_vars'  status nights nights_a days primfish  econ intercept bad_obs dom_id good_obs  exp_weight_delivered st ///
-		afuelexp arentexp ptransexp lodgexp grocexp restexp baitexp iceexp parkexp bfuelexp brentexp guideexp crewexp procexp feesexp giftsexp  othexp
+keep id_code afuelexp arentexp ptransexp lodgexp grocexp restexp baitexp iceexp parkexp bfuelexp brentexp guideexp crewexp procexp feesexp giftsexp othexp exp_survey_year `exp_vars'  status nights nights_a days primfish  econ intercept bad_obs dom_id good_obs  exp_weight_delivered st 
 
 
 

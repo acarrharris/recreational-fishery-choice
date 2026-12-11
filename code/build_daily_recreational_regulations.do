@@ -376,7 +376,74 @@ order species year state mode start_month start_day end_month end_day min_size m
 tempfile littletunny_bonito
 save `littletunny_bonito', replace
 
+*------------------------------------------------------------
+* Silver hake (whiting)
+*
+* Open all year
+* No minimum size
+* No maximum size
+* No possession limit
 
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "silverhake"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size  = ""
+gen  max_size  = ""
+gen  bag_limit = ""
+
+gen  priority = "0"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Consultation with Ribin Frede"
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile silverhake
+save `silverhake', replace
+
+
+*------------------------------------------------------------
+* Cusk
+*
+* Open all year
+* No minimum size
+* No maximum size
+* No possession limit
+
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "cusk"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size  = ""
+gen  max_size  = ""
+gen  bag_limit = ""
+
+gen  priority = "0"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Web search"
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile cusk
+save `cusk', replace
 
 *------------------------------------------------------------
 * Pollock and Acadian redfish
@@ -471,6 +538,42 @@ tempfile acadian_redfish
 save `acadian_redfish', replace
 
 
+*------------------------------------------------------------
+* Combine redfish, pollock, cusk, and silver hake 
+*
+* Open all year
+* minimum size vary by species 
+* No maximum size
+* No possession limit
+
+*------------------------------------------------------------
+
+use `groundfish_skeleton', clear
+
+gen  species = "redpolshakecusk"
+
+gen  start_month = "1"
+gen  start_day   = "1"
+gen  end_month   = "12"
+gen  end_day     = "31"
+
+gen  min_size  = ""
+gen  max_size  = ""
+gen  bag_limit = ""
+
+gen  priority = "1"
+gen  needs_review = "0"
+gen  period_imprecise = "0"
+
+gen  source_note = "Web search and consultation with expert"
+
+order species year state mode start_month start_day end_month end_day min_size max_size bag_limit priority needs_review period_imprecise source_note
+
+tempfile redpolshakecusk
+save `redpolshakecusk', replace
+
+
+
 
 *------------------------------------------------------------
 * Yellowfin tuna 
@@ -559,6 +662,9 @@ append using  `yellowfintuna'
 append using  `atlanticmackerel'
 append using  `atlanticbonito'
 append using  `littletunny_bonito'
+append using  `silverhake'
+append using  `cusk'
+append using  `redpolshakecusk'
 
 keep if inlist(state, "ME", "NH", "MA")
 drop if mode=="shore"
@@ -804,9 +910,10 @@ isid state date mode1 alt_name
 
 keep if (inlist(alt_name, "littletunny_bonito", "atlanticcod", "atlanticmackerel", "blackseabass", "bluefintuna", "bluefish") | ///
                     inlist(alt_name, "blueshark", "haddock",  "pollock", "scup") | ///
-                    inlist(alt_name, "stripedbass", "summerflounder", "tautog", "winterflounder")) 
+                    inlist(alt_name, "stripedbass", "summerflounder", "tautog", "winterflounder" ) | ///
+					inlist(alt_name, "silverhake", "cusk", "acadianredfish", "shortfinmako", "redpolshakecusk") ) 
 					
 					
-bysort state date mode: assert _N==14
+*bysort state date mode: assert _N==18
 
 save "$output_dir/daily_rec_regulations_2010_2025_mode.dta", replace
