@@ -3,351 +3,6 @@
 global input_dir  "C:\Users\andrew.carr-harris\Desktop\Git\recreational-fishery-choice\data"
 global output_dir "C:\Users\andrew.carr-harris\Desktop\Git\recreational-fishery-choice\data"
 
-* Experience is disabled by default, matching the simplified NL specification.
-* Set use_ffdays=1 to add experience to BOTH models and apply complete-case screening.
-* Optional percentile exclusion is calculated on training cases only.
-* Set to 0 to retain all logically valid ffdays12 values.
-local use_ffdays=0
-local trim_ffdays=1
-
-* Retain your existing missing-catch-to-zero convention. Set to 0 to require
-* nonmissing catch estimates instead, including unmatched availability keys.
-local missing_catch_zero=1
-
-capture program drop screen_species_month_open
-program define screen_species_month_open, rclass
-    version 17
-    syntax, SPECIES(varname) MONTH(varname numeric) OPEN(varname numeric) ///
-        [ONLYSPECIES(string) MINREGS(integer 2) MINCASES(integer 50) ///
-         MINCHOICES(integer 3) MINYEARS(integer 0) MINPSUS(integer 0) ///
-         MINSTRATA(integer 0) MINOVERLAPCASES(integer 10)]
-
-
-    confirm string variable `species'
-    assert inlist(`open', 0, 1)
-    assert !missing(`species', `month', state, mode1, date, year, strat_id, psu_id, group, choice)
-    assert inlist(choice, 0, 1)
-
-    local open_vars
-    local open_species_list
-    local open_month_list
-
-    tempvar case_tag mode_case_tag reg_tag year_tag psu_tag overlap_tag ///
-        n_open_sm n_closed_sm
-
-    * One support count per choice occasion, species, month, and status.
-    quietly egen byte `case_tag'=tag(group `species' `month' `open')
-
-    * One support count per choice occasion and candidate mode.
-    quietly egen byte `mode_case_tag'=tag(group `species' `month' `open')
-
-    * Unique regulatory records, years, and survey PSUs.
-    quietly egen byte `reg_tag'=tag(`species' `month' date `open')
-    quietly egen byte `year_tag'=tag(`species' `month' `open' year)
-    quietly egen byte `psu_tag'=tag(`species' `month' `open' year strat_id psu_id)
-
-    quietly bysort `species' `month': ///
-        egen long `n_open_sm'=total(`mode_case_tag'==1 & `open'==1)
-    quietly bysort `species' `month': ///
-        egen long `n_closed_sm'=total(`mode_case_tag'==1 & `open'==0)
-    quietly egen byte `overlap_tag'=tag(`species' `month' state mode1)
-
-    quietly levelsof `species', local(species_values)
-
-    foreach s of local species_values {
-        if "`onlyspecies'"!="" {
-            local wanted : list s in onlyspecies
-            if !`wanted' continue
-        }
-
-        quietly levelsof `month' if `species'=="`s'", local(month_values)
-
-        foreach m of local month_values {
-            forvalues z=0/1 {
-                quietly count if `species'=="`s'" & `month'==`m' & `open'==`z' & `case_tag'==1
-                local cases`z'=r(N)
-
-                quietly count if `species'=="`s'" & `month'==`m' &  `open'==`z' & choice==1
-                local choices`z'=r(N)
-
-                quietly count if `species'=="`s'" & `month'==`m' & `open'==`z' & `reg_tag'==1
-                local regs`z'=r(N)
-
-                quietly count if `species'=="`s'" & `month'==`m' & `open'==`z' & `year_tag'==1
-                local years`z'=r(N)
-
-                quietly count if `species'=="`s'" & `month'==`m' & `open'==`z' & `psu_tag'==1
-                local psus`z'=r(N)
-            }
-
-            quietly count if `species'=="`s'" & `month'==`m' & ///
-                `overlap_tag'==1 & `n_open_sm'>=`minoverlapcases' & `n_closed_sm'>=`minoverlapcases'
-            local overlap_strata=r(N)
-
-            local reasons
-            if `regs1'<`minregs' | `regs0'<`minregs' local reasons "`reasons' records;"
-            if `cases1'<`mincases' | `cases0'<`mincases' local reasons "`reasons' cases;"
-            if `choices1'<`minchoices' | `choices0'<`minchoices' local reasons "`reasons' choices;"
-            if `years1'<`minyears' | `years0'<`minyears' local reasons "`reasons' years;"
-            if `psus1'<`minpsus' | `psus0'<`minpsus' local reasons "`reasons' PSUs;"
-            if `overlap_strata'<`minstrata' local reasons "`reasons' state-mode overlap;"
-
-            if "`reasons'"=="" {
-                local newvar open_`s'_mnth`m'
-                capture drop `newvar'
-                quietly generate byte `newvar'= ///
-                    (`species'=="`s'" & `month'==`m' & `open'==1)
-                label variable `newvar' "`s': open in month `m'"
-
-                local open_vars `open_vars' `newvar'
-                local open_species_list `open_species_list' `s'
-                local open_month_list `open_month_list' `m'
-            }
-            else {
-                di as text "Excluded: `s', month `m'; failed:`reasons'"
-            }
-        }
-    }
-
-    return local varlist "`open_vars'"
-    return local specieslist "`open_species_list'"
-    return local monthlist "`open_month_list'"
-end
-
-*===============================================================================
-* OPENING EFFECTS: DIRECT SPECIES SLOPES + POOL + COD/HADDOCK MONTH DEVIATIONS
-*===============================================================================
-
-capture program drop screen_open_hierarchy
-program define screen_open_hierarchy, rclass
-    version 17
-    syntax, [MINREGS(integer 2) MINCASES(integer 50) ///
-        MINCHOICES(integer 5) MINYEARS(integer 0) MINPSUS(integer 0) ///
-        MINSTRATA(integer 0) MINOVERLAPCASES(integer 0)]
-
-    tempvar annual_cell
-    quietly generate byte `annual_cell'=1
-
-    screen_species_month_open, species(species_name) month(`annual_cell') open(open) ///
-        minregs(`minregs') mincases(`mincases') minchoices(`minchoices') ///
-        minyears(`minyears') minpsus(`minpsus') minstrata(`minstrata') ///
-        minoverlapcases(`minoverlapcases')
-
-    local annual_candidates `r(varlist)'
-    local annual_species `r(specieslist)'
-    local n : word count `annual_species'
-
-    if `n'==0 {
-        di as error "No species passes annual opening support."
-        exit 498
-    }
-
-    * Select a supported pooled reference species, preferring one other than cod or haddock.
-    local reference
-    local best=-1
-
-    forvalues pass=1/2 {
-        if "`reference'"!="" continue
-        foreach sp of local annual_species {
-            if `pass'==1 & inlist("`sp'", "atlanticcod", "haddock") continue
-
-            quietly count if species_name=="`sp'" & open==0 & choice==1
-            local n0=r(N)
-            quietly count if species_name=="`sp'" & open==1 & choice==1
-            local support=min(`n0', r(N))
-
-            if `support'>`best' {
-                local best=`support'
-                local reference `sp'
-            }
-        }
-    }
-
-    local species_vars
-    local species_names
-
-    forvalues q=1/`n' {
-        local old : word `q' of `annual_candidates'
-        local sp  : word `q' of `annual_species'
-
-        if "`sp'"=="`reference'" {
-            drop `old'
-        }
-        else {
-            local v osp_`sp'
-            capture drop `v'
-            rename `old' `v'
-            label variable `v' "Direct opening effect: `sp'"
-            local species_vars `species_vars' `v'
-            local species_names `species_names' `sp'
-        }
-    }
-
-    * The pool includes unsupported species and the supported reference species.
-    capture drop open_pool
-    quietly generate byte open_pool=open
-    foreach sp of local species_names {
-        quietly replace open_pool=0 if species_name=="`sp'"
-    }
-    label variable open_pool "Opening effect for pooled species"
-
-    quietly levelsof species_name, local(all_species) clean
-    local pooled_species : list all_species - species_names
-
-    * Screen monthly deviations only for cod and haddock.
-    screen_species_month_open, species(species_name) month(cal_month) open(open) ///
-        onlyspecies("atlanticcod haddock") ///
-        minregs(`minregs') mincases(`mincases') minchoices(`minchoices') ///
-        minyears(`minyears') minpsus(`minpsus') minstrata(`minstrata') ///
-        minoverlapcases(`minoverlapcases')
-
-    local candidate_vars `r(varlist)'
-    local candidate_species `r(specieslist)'
-    local candidate_months `r(monthlist)'
-    local nc : word count `candidate_vars'
-
-    local monthly_vars
-    local monthly_species
-    local monthly_months
-    local refmonth_species
-    local refmonths
-
-    foreach sp in atlanticcod haddock {
-        local base_month
-        local best=-1
-
-        forvalues q=1/`nc' {
-            local ss : word `q' of `candidate_species'
-            local mm : word `q' of `candidate_months'
-            if "`ss'"!="`sp'" continue
-
-            quietly count if species_name=="`sp'" & cal_month==`mm' & ///
-                open==0 & choice==1
-            local n0=r(N)
-            quietly count if species_name=="`sp'" & cal_month==`mm' & ///
-                open==1 & choice==1
-            local support=min(`n0', r(N))
-
-            if `support'>`best' {
-                local best=`support'
-                local base_month `mm'
-            }
-        }
-
-        if "`base_month'"!="" {
-            local refmonth_species `refmonth_species' `sp'
-            local refmonths `refmonths' `base_month'
-        }
-
-        forvalues q=1/`nc' {
-            local ss : word `q' of `candidate_species'
-            local mm : word `q' of `candidate_months'
-            local old : word `q' of `candidate_vars'
-
-            if "`ss'"!="`sp'" continue
-            if "`mm'"=="`base_month'" {
-                drop `old'
-            }
-            else {
-                local v omdev_`sp'_m`mm'
-                capture drop `v'
-                rename `old' `v'
-                label variable `v' "`sp': opening deviation in month `mm'"
-                local monthly_vars `monthly_vars' `v'
-                local monthly_species `monthly_species' `sp'
-                local monthly_months `monthly_months' `mm'
-            }
-        }
-    }
-
-    return local speciesvars "`species_vars'"
-    return local speciesnames "`species_names'"
-    return local pooledspecies "`pooled_species'"
-    return local monthvars "`monthly_vars'"
-    return local monthspecies "`monthly_species'"
-    return local monthnumbers "`monthly_months'"
-    return local reference "`reference'"
-    return local refmonthspecies "`refmonth_species'"
-    return local refmonths "`refmonths'"
-end
-
-
-*species-by-state/month screener
-capture program drop screen_species_cell_interactions
-program define screen_species_cell_interactions, rclass
-    version 17
-    syntax, CELL(varname numeric) PREFIX(name) CELLTAG(name) ///
-        [MINCASES(integer 50) MINCHOICES(integer 10)]
-
-    assert !missing(group, species_name, `cell', choice)
-    local interaction_vars
-
-    tempvar case_tag
-    quietly egen byte `case_tag'=tag(group species_name)
-
-    quietly levelsof species_name, local(species_values)
-
-    foreach sp of local species_values {
-        quietly levelsof `cell' if species_name=="`sp'", local(cells)
-        local supported_cells
-
-        foreach c of local cells {
-            quietly count if species_name=="`sp'" & `cell'==`c' & `case_tag'==1
-            local n_cases=r(N)
-
-            quietly count if species_name=="`sp'" & `cell'==`c' & choice==1
-            local n_chosen=r(N)
-
-			quietly count if species_name=="`sp'" & `cell'==`c' & choice==0
-            local n_nonchosen=r(N)
-			
-            if `n_cases'>=`mincases' & `n_chosen'>=`minchoices' & `n_nonchosen'>=`minchoices' {
-                local supported_cells `supported_cells' `c'
-				di "`prefix': including `sp', `celltag'=`c'; cases=`n_cases', chosen=`n_chosen', non-chosen=`n_nonchosen'"
-
-            }
-            else {
-                di as text "`prefix': excluding `sp', `celltag'=`c'; cases=`n_cases', chosen=`n_chosen', non-chosen=`n_nonchosen'"
-            }
-        }
-
-        local nsupported : word count `supported_cells'
-
-        if `nsupported'>=2 {
-            * Omit the supported cell with the most chosen trips as the reference.
-            local base_cell
-            local base_nchosen=-1
-
-            foreach c of local supported_cells {
-                quietly count if species_name=="`sp'" & `cell'==`c' & choice==1
-                if r(N)>`base_nchosen' {
-                    local base_nchosen=r(N)
-                    local base_cell `c'
-                }
-            }
-
-            foreach c of local supported_cells {
-                if "`c'"=="`base_cell'" continue
-
-                local v `prefix'_`sp'_`celltag'`c'
-                if strlen("`v'")>32 {
-                    di as error "Generated variable name exceeds 32 characters: `v'"
-                    exit 198
-                }
-
-                capture drop `v'
-                quietly generate byte `v'=(species_name=="`sp'" & `cell'==`c')
-                label variable `v' "`sp': `celltag' `c' relative to `base_cell'"
-                local interaction_vars `interaction_vars' `v'
-            }
-        }
-    }
-
-    return local varlist "`interaction_vars'"
-end
-
-
-
 
 *=========================
 * FULL-SAMPLE MNL: 2010-2025
@@ -563,74 +218,23 @@ egen sumtab2=sum(tab2), by(group)
 drop if sumtab2==1
 drop tab rand tab2 sumtab2
 */
-/*
-*-------------------------------------------------------------------------------
-* Re-screen opening effects using the full sample
-*-------------------------------------------------------------------------------
-screen_open_hierarchy, minregs(2) mincases(50) minchoices(5) ///
-    minyears(0) minpsus(0) minstrata(0) minoverlapcases(0)
-
-local full_open_species_vars `r(speciesvars)'
-local full_open_species_names `r(speciesnames)'
-local full_open_month_vars `r(monthvars)'
-local full_open_month_species `r(monthspecies)'
-local full_open_month_numbers `r(monthnumbers)'
-local full_open_anchor `r(reference)'
-local full_open_pool `r(pooledspecies)'
-local full_refmonth_species `r(refmonthspecies)'
-local full_refmonths `r(refmonths)'
-
-screen_species_cell_interactions, cell(state_id) prefix(ast) ///
-    celltag(state) mincases(100) minchoices(10)
-local full_altstate_vars `r(varlist)'
-di "`full_altstate_vars"'"
 
 
-screen_species_cell_interactions, cell(mode2) prefix(amd) ///
-    celltag(mode) mincases(100) minchoices(10)
-local full_altmode_vars `r(varlist)'
-di "`full_altmode_vars"'"
 
 
-screen_species_cell_interactions, cell(cal_month) prefix(am) ///
-    celltag(mnth) mincases(50) minchoices(10)
-local full_altmonth_vars `r(varlist)'
-di "`full_altmonth_vars' "
-
-local full_model_vars open_pool `full_open_species_vars' ///
-    `full_open_month_vars' `full_altstate_vars' `full_altmonth_vars' ///
-    catch_avail_14d predicted_cost100
-	
-local full_model_vars open_pool `full_open_species_vars' ///
-    `full_open_month_vars'  `full_altmonth_vars' ///
-    catch_avail_14d predicted_cost100
-	
-
-di "`full_open_species_vars'"
-di "`full_open_month_vars'"
-di "`full_altstate_vars'"
-di "`full_altmonth_vars'"
-*/
-
-
-*drop species-month interactions occuring across only one or two psus
-*drop am_littletunny_bonito_mnth6  am_bluefish_mnth5 am_scup_mnth8
-*drop amd_tautog_mode1   
-*drop  amd_bluefish_mode1   
 
 u "$output_dir\choice_data_master.dta", clear 
-* Species alternatives
-preserve
-collapse (count) available=choice (sum) chosen=choice, by(alt_name)
-gen unchosen = available - chosen
-gen byte supported = available>=50 & chosen>=5 & unchosen>=5
 
-local full_supported_species
-levelsof alt_name if supported, local(full_supported_species) clean
-list alt_name available chosen unchosen if supported, noobs
+preserve
+collapse (count) available=choice (sum) chosen=choice, by(alt_name state open)
+gen unchosen = available - chosen
+gen byte supported = chosen>=6 & unchosen>=6
+bysort alt_name state: egen supported_statuses = total(supported)
+list alt_name state open available chosen unchosen if supported_statuses==2, sepby(alt_name state)
+list alt_name state open available chosen unchosen , sepby(alt_name state)
 restore
 
-*2. Species-by-month effects
+*1. Species-by-month effects
 preserve
 collapse (count) available=choice (sum) chosen=choice, by(alt_name month)
 gen unchosen = available - chosen
@@ -639,34 +243,34 @@ list alt_name month available chosen unchosen , noobs
 
 local am_species
 local am_months
+local am_reference_months
+local month_values
+
 levelsof alt_name if supported, local(month_species) clean
 
 foreach s of local month_species {
     quietly count if alt_name=="`s'" & supported
     local nmonths = r(N)
 
-    if `nmonths'>=2 {
-        local base_month
-        local max_chosen = -1
-        levelsof month if alt_name=="`s'" & supported, local(month_values)
+	levelsof month if alt_name=="`s'", local(all_months)
+	levelsof month if alt_name=="`s'" & supported, local(supported_months)
+	local unsupported_months : list all_months - supported_months
 
-        foreach m of local month_values {
-            quietly summarize chosen if alt_name=="`s'" & month==`m' & supported, meanonly
-            if r(mean)>`max_chosen' {
-                local max_chosen = r(mean)
-                local base_month = `m'
-            }
-        }
 
-        di as text "`s': reference month `base_month'"
+	levelsof month if alt_name=="`s'" & supported, local(month_values)
 
-        foreach m of local month_values {
-            if `m'!=`base_month' {
-                local am_species `am_species' `s'
-                local am_months `am_months' `m'
-            }
-        }
-    }
+	if `nmonths'>=2 {
+	local base_month : word 1 of `month_values'
+		di as text "`s': supported months = `supported_months'; reference = `base_month'; unsupported months pooled with baseline = `unsupported_months'"
+
+		foreach m of local month_values {
+			if `m'!=`base_month' {
+				local am_species `am_species' `s'
+				local am_months `am_months' `m'
+				local am_reference_months `am_reference_months' `base_month'
+			}
+		}
+	}
     else {
         di as text "`s': fewer than two supported months; no month interaction"
     }
@@ -675,14 +279,17 @@ restore
 
 local full_altmonth_vars
 local nam : word count `am_species'
+
 if `nam'>0 {
     forvalues i=1/`nam' {
         local s : word `i' of `am_species'
         local m : word `i' of `am_months'
+        local b : word `i' of `am_reference_months'
         local v am_`s'_mnth`m'
 
         capture drop `v'
         gen byte `v' = (alt_name=="`s'" & month==`m')
+        label variable `v' "`s' x month `m' (reference month `b')"
         local full_altmonth_vars `full_altmonth_vars' `v'
     }
 }
@@ -690,7 +297,7 @@ if `nam'>0 {
 
 
 
-*3. Species-by-open effects
+*2. Species-by-open effects
 preserve
 collapse (count) available=choice (sum) chosen=choice, by(alt_name open)
 gen unchosen = available - chosen
@@ -703,19 +310,21 @@ levelsof alt_name if supported_statuses==2, local(full_open_species) clean
 list alt_name open available chosen unchosen if supported_statuses==2, sepby(alt_name)
 restore
 
-capture drop open_pool
-gen byte open_pool = open
+capture drop open_common
+gen byte open_common = open
+label variable open_common "Open"
 
-local full_open_species_vars
+local full_open_deviation_vars
 foreach s of local full_open_species {
-    local v osp_`s'
+    local v odev_`s'
     capture drop `v'
     gen byte `v' = (alt_name=="`s'" & open==1)
-    replace open_pool = 0 if alt_name=="`s'"
-    local full_open_species_vars `full_open_species_vars' `v'
+    label variable `v' "`s' x open"
+    local full_open_deviation_vars `full_open_deviation_vars' `v'
 }
 
-*4. Species-by-open-by-month effects
+
+*3. Species-by-open-by-month effects
 preserve
 collapse (count) available=choice (sum) chosen=choice, by(alt_name month open)
 gen unchosen = available - chosen
@@ -723,12 +332,25 @@ gen byte supported = /*available>=50 &*/ chosen>=5 & unchosen>=5
 bysort alt_name month: egen supported_statuses = total(supported)
 list alt_name month open available chosen unchosen if supported, noobs
 
+gen byte eligible_open_month = (supported_statuses==2)
+
+levelsof alt_name, local(all_openmonth_species) clean
+foreach s of local all_openmonth_species {
+    levelsof month if alt_name=="`s'", local(all_months)
+    levelsof month if alt_name=="`s'" & eligible_open_month, local(eligible_months)
+    local unsupported_months : list all_months - eligible_months
+
+    di as text "`s': eligible open/closed months = `eligible_months'; unsupported months pooled with baseline = `unsupported_months'"
+}
+
+keep if eligible_open_month
 keep if supported_statuses==2
 bysort alt_name month: egen min_chosen = min(chosen)
 bysort alt_name month: gen byte month_tag = (_n==1)
 
 local om_species
 local om_months
+local om_reference_months
 levelsof alt_name if month_tag, local(openmonth_species) clean
 
 foreach s of local openmonth_species {
@@ -754,6 +376,7 @@ foreach s of local openmonth_species {
             if `m'!=`base_month' {
                 local om_species `om_species' `s'
                 local om_months `om_months' `m'
+				local om_reference_months `om_reference_months' `base_month'
             }
         }
     }
@@ -765,74 +388,241 @@ restore
 
 local full_open_month_vars
 local nom : word count `om_species'
+
 if `nom'>0 {
     forvalues i=1/`nom' {
         local s : word `i' of `om_species'
         local m : word `i' of `om_months'
+        local b : word `i' of `om_reference_months'
         local v omdev_`s'_m`m'
 
         capture drop `v'
         gen byte `v' = (alt_name=="`s'" & month==`m' & open==1)
+        label variable `v' "`s' x open x month `m' (reference month `b')"
         local full_open_month_vars `full_open_month_vars' `v'
     }
 }
 
-di as result "Species alternatives: `full_supported_species'"
-di as result "Species-month variables: `full_altmonth_vars'"
-di as result "Species-open variables: `full_open_species_vars'"
-di as result "Species-open-month variables: `full_open_month_vars'"
 
+
+
+*4. Species-by-state effects
+encode state, gen(state_screen)
+encode mode1, gen(mode_screen)
+*tab state state_screen
+*tab mode1 mode_screen
+
+preserve
+collapse (count) available=choice (sum) chosen=choice, by(alt_name state_screen)
+gen unchosen = available - chosen
+gen byte supported = chosen>=10 & unchosen>=10
+bysort alt_name: egen supported_states = total(supported)
+list alt_name state_screen available chosen unchosen if supported, sepby(alt_name)
+
+local state_vlabel : value label state_screen
+levelsof alt_name, local(all_species) clean
+
+foreach s of local all_species {
+    levelsof state_screen if alt_name=="`s'", local(all_state_codes)
+    levelsof state_screen if alt_name=="`s'" & supported, local(supported_state_codes)
+    local unsupported_state_codes : list all_state_codes - supported_state_codes
+
+    local supported_states
+    foreach c of local supported_state_codes {
+        local state_name : label (`state_vlabel') `c'
+        local supported_states "`supported_states' `state_name'"
+    }
+
+    local unsupported_states
+    foreach c of local unsupported_state_codes {
+        local state_name : label (`state_vlabel') `c'
+        local unsupported_states "`unsupported_states' `state_name'"
+    }
+
+    di as text "`s': supported states =`supported_states'; unsupported states pooled with baseline =`unsupported_states'"
+}
+
+
+local ast_species
+local ast_cells
+local ast_reference_cells
+levelsof alt_name if supported, local(state_species) clean
+
+foreach s of local state_species {
+    quietly count if alt_name=="`s'" & supported
+    local nstates = r(N)
+
+    if `nstates'>=2 {
+        local base_state
+        local max_chosen = -1
+        levelsof state_screen if alt_name=="`s'" & supported, local(state_values)
+
+        foreach c of local state_values {
+            quietly summarize chosen if alt_name=="`s'" & state_screen==`c' & supported, meanonly
+            if r(mean)>`max_chosen' {
+                local max_chosen = r(mean)
+                local base_state = `c'
+            }
+        }
+
+        local state_vlabel : value label state_screen
+        local base_label : label (`state_vlabel') `base_state'
+        di as text "`s': reference state = `base_label'"
+
+        foreach c of local state_values {
+            if `c'!=`base_state' {
+                local ast_species `ast_species' `s'
+                local ast_cells `ast_cells' `c'
+                local ast_reference_cells `ast_reference_cells' `base_state'
+            }
+        }
+    }
+    else {
+        di as text "`s': fewer than two supported states; no state interaction"
+    }
+}
+restore
+
+local full_altstate_vars
+local nast : word count `ast_species'
+if `nast'>0 {
+    local state_vlabel : value label state_screen
+
+    forvalues i=1/`nast' {
+        local s : word `i' of `ast_species'
+        local c : word `i' of `ast_cells'
+        local b : word `i' of `ast_reference_cells'
+        local cat_label : label (`state_vlabel') `c'
+        local base_label : label (`state_vlabel') `b'
+        local v ast_`s'_state`c'
+
+        capture drop `v'
+        gen byte `v' = (alt_name=="`s'" & state_screen==`c')
+        label variable `v' "`s' x state `cat_label' (reference state `base_label')"
+        local full_altstate_vars `full_altstate_vars' `v'
+    }
+}
+
+
+* Species by mode effects
+preserve
+collapse (count) available=choice (sum) chosen=choice, by(alt_name mode_screen)
+gen unchosen = available - chosen
+gen byte supported = chosen>=25 & unchosen>=25
+bysort alt_name: egen supported_modes = total(supported)
+list alt_name mode_screen available chosen unchosen if supported, sepby(alt_name)
+
+local mode_vlabel : value label mode_screen
+levelsof alt_name, local(all_species) clean
+
+foreach s of local all_species {
+    levelsof mode_screen if alt_name=="`s'", local(all_mode_codes)
+    levelsof mode_screen if alt_name=="`s'" & supported, local(supported_mode_codes)
+    local unsupported_mode_codes : list all_mode_codes - supported_mode_codes
+
+    local supported_modes
+    foreach c of local supported_mode_codes {
+        local mode_name : label (`mode_vlabel') `c'
+        local supported_modes "`supported_modes' `mode_name'"
+    }
+
+    local unsupported_modes
+    foreach c of local unsupported_mode_codes {
+        local mode_name : label (`mode_vlabel') `c'
+        local unsupported_modes "`unsupported_modes' `mode_name'"
+    }
+
+    di as text "`s': supported modes =`supported_modes'; unsupported modes pooled with baseline =`unsupported_modes'"
+}
+
+
+local amd_species
+local amd_cells
+local amd_reference_cells
+levelsof alt_name if supported, local(mode_species) clean
+
+foreach s of local mode_species {
+    quietly count if alt_name=="`s'" & supported
+    local nmodes = r(N)
+
+    if `nmodes'>=2 {
+        local base_mode
+        local max_chosen = -1
+        levelsof mode_screen if alt_name=="`s'" & supported, local(mode_values)
+
+        foreach c of local mode_values {
+            quietly summarize chosen if alt_name=="`s'" & mode_screen==`c' & supported, meanonly
+            if r(mean)>`max_chosen' {
+                local max_chosen = r(mean)
+                local base_mode = `c'
+            }
+        }
+
+        local mode_vlabel : value label mode_screen
+        local base_label : label (`mode_vlabel') `base_mode'
+        di as text "`s': reference mode = `base_label'"
+
+        foreach c of local mode_values {
+            if `c'!=`base_mode' {
+                local amd_species `amd_species' `s'
+                local amd_cells `amd_cells' `c'
+                local amd_reference_cells `amd_reference_cells' `base_mode'
+            }
+        }
+    }
+    else {
+        di as text "`s': fewer than two supported modes; no mode interaction"
+    }
+}
+restore
+
+local full_altmode_vars
+local namd : word count `amd_species'
+if `namd'>0 {
+    local mode_vlabel : value label mode_screen
+
+    forvalues i=1/`namd' {
+        local s : word `i' of `amd_species'
+        local c : word `i' of `amd_cells'
+        local b : word `i' of `amd_reference_cells'
+        local cat_label : label (`mode_vlabel') `c'
+        local base_label : label (`mode_vlabel') `b'
+        local v amd_`s'_mode`c'
+
+        capture drop `v'
+        gen byte `v' = (alt_name=="`s'" & mode_screen==`c')
+        label variable `v' "`s' x mode `cat_label' (reference mode `base_label')"
+        local full_altmode_vars `full_altmode_vars' `v'
+    }
+}
+
+
+
+
+label variable catch_avail_14d "Mean catch-per-trip, previous 14 days "
+label variable predicted_cost100 "Predicted trip cost ($ hundreds)"
+
+
+di as result "Species-month variables: `full_altmonth_vars'"
+di as result "Species-open variables: `full_open_deviation_vars'"
+di as result "Species-open-month variables: `full_open_month_vars'"
+di as result "Species-state variables: `full_altstate_vars'"
+di as result "Species-mode variables: `full_altmode_vars'"
+
+
+
+/*
+asclogit choice catch_avail_14d predicted_cost100 open_common `full_open_deviation_vars' `full_open_month_vars' `full_altstate_vars' [pweight=wp_int], ///
+    case(group) alternatives(alt) vce(cluster survey_psu) 	
+	
+	
+asclogit choice catch_avail_14d predicted_cost100 open_pool `full_open_species_vars' `full_open_month_vars' `full_altmonth_vars'  `full_altstate_vars' [pweight=wp_int], ///
+    case(group) alternatives(alt) vce(cluster survey_psu) 	
+	
+	
 asclogit choice catch_avail_14d predicted_cost100 open_pool `full_open_species_vars' `full_open_month_vars' `full_altmonth_vars' [pweight=wp_int], ///
     case(group) alternatives(alt) vce(cluster survey_psu) 	
 	
-	
-estimates store spec1_noavail
-	
-	spec1_noavail
-	spec1_avail20
-	spec1_avail30
-	spec1_avail50
-	
-esttab spec1_noavail spec1_avail20 spec1_avail30 spec1_avail50  using "$output_dir\fishery_choice_results_labeled.rtf", ///
-    replace rtf label b(3) se(3) ///
-    star(* 0.10 ** 0.05 *** 0.01) ///
-stats(N N_case ll, fmt(0 0 3 ) ///
-    labels("Alternative rows" "Choice cases" ///
-           "Log likelihood" "McFadden pseudo-R2"))
-asclogit choice catch_avail_14d predicted_cost100 open_pool `full_open_species_vars' `full_altmonth_vars' `full_open_month_vars' [pweight=wp_int], ///
-    case(group) alternatives(alt) vce(cluster survey_psu) 	
-	
-	
-asclogit choice catch_avail_14d predicted_cost100 open_pool am_atlanticcod_mnth4-omdev_stripedbass_m5 [pweight=wp_int], ///
-    case(group) alternatives(alt) vce(cluster survey_psu) 	
-	
-	
-	
-gen byte sample4 = e(sample)
-scalar ll_full4 = e(ll)
-estimates store spec4
-
-
-*file open screener using "$output_dir\supported_interaction_vars.txt", write replace
-file write screener "Species alternatives: `full_supported_species'" _n
-file write screener "Species-month variables: `full_altmonth_vars'" _n
-file write screener "Species-open variables: `full_open_species_vars'" _n
-file write screener "Species-open-month variables: `full_open_month_vars'" _n
-file close screener
-
-
-
-*/
-
-*-------------------------------------------------------------------------------
-* Estimate and save the full-sample model
-*-------------------------------------------------------------------------------
-
-*model1
-estimates clear 
-
-asclogit choice catch_avail_14d predicted_cost100 [pweight=wp_int] , ///
-    case(group) alternatives(alt) vce(cluster survey_psu) 
 gen byte sample1 = e(sample)
 scalar ll_full1 = e(ll)
 estimates store spec1
@@ -851,11 +641,51 @@ estadd scalar mcfadden = 1 - scalar(ll_full1)/scalar(ll_null1)
 estimates store spec1
 
 drop sample1
+*/
+
+
+*/
+
+*-------------------------------------------------------------------------------
+* Estimate and save the full-sample model
+*-------------------------------------------------------------------------------
+
+drop if wp_int==0	
+summarize wp_int if choice==1, meanonly
+local meanw = r(mean)
+gen double wp_scaled = wp_int / `meanw'
+
+
+
 	
-	
+*model1
+/*
+estimates clear 
+
+asclogit choice catch_avail_14d predicted_cost100  [pweight=wp_scaled], ///
+    case(group) alternatives(alt) vce(cluster survey_psu)  difficult iterate(500)
+gen byte sample1 = e(sample)
+scalar ll_full1 = e(ll)
+estimates store spec1
+
+preserve
+    keep if sample1
+    bysort group: gen long nalt = _N
+    bysort group: keep if _n == 1
+    gen double ll0_case = wp_scaled * ln(1/nalt)
+    quietly summarize ll0_case, meanonly
+    scalar ll_null1 = r(sum)
+restore
+
+estimates restore spec1
+estadd scalar mcfadden = 1 - scalar(ll_full1)/scalar(ll_null1)
+estimates store spec1
+
+drop sample1
+
 *model 2
-asclogit choice catch_avail_14d predicted_cost100  open_pool  osp_*  [pweight=wp_int],  ///
-    case(group) alternatives(alt) vce(cluster survey_psu) 
+asclogit choice catch_avail_14d predicted_cost100 open_common [pweight=wp_scaled], ///
+    case(group) alternatives(alt) vce(cluster survey_psu)  difficult iterate(500)
 gen byte sample2 = e(sample)
 scalar ll_full2 = e(ll)
 estimates store spec2
@@ -864,7 +694,7 @@ preserve
     keep if sample2
     bysort group: gen long nalt = _N
     bysort group: keep if _n == 1
-    gen double ll0_case = wp_int * ln(1/nalt)
+    gen double ll0_case = wp_scaled * ln(1/nalt)
     quietly summarize ll0_case, meanonly
     scalar ll_null2 = r(sum)
 restore
@@ -874,12 +704,11 @@ estadd scalar mcfadden = 1 - scalar(ll_full2)/scalar(ll_null2)
 estimates store spec2
 
 drop sample2	
-	
-	
-	
+
+		
 *model 3
-asclogit choice catch_avail_14d predicted_cost100  open_pool  osp_* omdev_*  [pweight=wp_int], ///
-    case(group) alternatives(alt) vce(cluster survey_psu) 	
+asclogit choice catch_avail_14d predicted_cost100 open_common `full_open_deviation_vars' [pweight=wp_scaled], ///
+    case(group) alternatives(alt) vce(cluster survey_psu)  difficult iterate(500)
 gen byte sample3 = e(sample)
 scalar ll_full3 = e(ll)
 estimates store spec3
@@ -888,7 +717,7 @@ preserve
     keep if sample3
     bysort group: gen long nalt = _N
     bysort group: keep if _n == 1
-    gen double ll0_case = wp_int * ln(1/nalt)
+    gen double ll0_case = wp_scaled * ln(1/nalt)
     quietly summarize ll0_case, meanonly
     scalar ll_null3 = r(sum)
 restore
@@ -898,13 +727,12 @@ estadd scalar mcfadden = 1 - scalar(ll_full3)/scalar(ll_null3)
 estimates store spec3
 
 drop sample3
-
-
-
-
+	
+	
+	
 *model 4
-asclogit choice catch_avail_14d predicted_cost100 open_pool  osp_* omdev_* am_atlanticcod* am_haddock*  [pweight=wp_int], ///
-    case(group) alternatives(alt) vce(cluster survey_psu) 	
+asclogit choice catch_avail_14d predicted_cost100 open_common `full_open_deviation_vars'  `full_altmonth_vars'  [pweight=wp_scaled], ///
+    case(group) alternatives(alt) vce(cluster survey_psu) difficult iterate(500)	 
 gen byte sample4 = e(sample)
 scalar ll_full4 = e(ll)
 estimates store spec4
@@ -913,7 +741,7 @@ preserve
     keep if sample4
     bysort group: gen long nalt = _N
     bysort group: keep if _n == 1
-    gen double ll0_case = wp_int * ln(1/nalt)
+    gen double ll0_case = wp_scaled * ln(1/nalt)
     quietly summarize ll0_case, meanonly
     scalar ll_null4 = r(sum)
 restore
@@ -925,9 +753,10 @@ estimates store spec4
 drop sample4
 
 
-*model 5	
-asclogit choice catch_avail_14d predicted_cost100 open_pool  osp_* omdev_* am_*  [pweight=wp_int], ///
-case(group) alternatives(alt) vce(cluster survey_psu) 	
+
+*model 5
+asclogit choice catch_avail_14d predicted_cost100 open_common `full_open_deviation_vars'  `full_altmonth_vars' `full_open_month_vars' [pweight=wp_scaled], ///
+    case(group) alternatives(alt) vce(cluster survey_psu) 	difficult iterate(500)
 gen byte sample5 = e(sample)
 scalar ll_full5 = e(ll)
 estimates store spec5
@@ -936,7 +765,7 @@ preserve
     keep if sample5
     bysort group: gen long nalt = _N
     bysort group: keep if _n == 1
-    gen double ll0_case = wp_int * ln(1/nalt)
+    gen double ll0_case = wp_scaled * ln(1/nalt)
     quietly summarize ll0_case, meanonly
     scalar ll_null5 = r(sum)
 restore
@@ -948,9 +777,9 @@ estimates store spec5
 drop sample5
 
 
-*model 6
-asclogit choice catch_avail_14d predicted_cost100 open_pool  osp_* omdev_* am_*  ast_* [pweight=wp_int] , ///
-case(group) alternatives(alt) vce(cluster survey_psu) 	
+*model 6	
+asclogit choice catch_avail_14d predicted_cost100 open_common `full_open_deviation_vars'  `full_altmonth_vars' `full_open_month_vars' `full_altstate_vars' [pweight=wp_scaled], ///
+case(group) alternatives(alt) vce(cluster survey_psu) 	difficult iterate(500)
 gen byte sample6 = e(sample)
 scalar ll_full6 = e(ll)
 estimates store spec6
@@ -959,7 +788,7 @@ preserve
     keep if sample6
     bysort group: gen long nalt = _N
     bysort group: keep if _n == 1
-    gen double ll0_case = wp_int * ln(1/nalt)
+    gen double ll0_case = wp_scaled * ln(1/nalt)
     quietly summarize ll0_case, meanonly
     scalar ll_null6 = r(sum)
 restore
@@ -967,65 +796,73 @@ restore
 estimates restore spec6
 estadd scalar mcfadden = 1 - scalar(ll_full6)/scalar(ll_null6)
 estimates store spec6
-
 drop sample6
 
 
-*model 7
-asclogit choice catch_avail_14d predicted_cost100 open_pool  osp_* omdev_* am_*  ast_* amd_* [pweight=wp_int] , ///
-case(group) alternatives(alt) vce(cluster survey_psu) 
-gen byte sample7 = e(sample)
-scalar ll_full7 = e(ll)
-estimates store spec7
-
-preserve
-    keep if sample7
-    bysort group: gen long nalt = _N
-    bysort group: keep if _n == 1
-    gen double ll0_case = wp_int * ln(1/nalt)
-    quietly summarize ll0_case, meanonly
-    scalar ll_null7 = r(sum)
-restore
-
-estimates restore spec7
-estadd scalar mcfadden = 1 - scalar(ll_full7)/scalar(ll_null7)
-estimates store spec7
-
-drop sample7
-
-
-esttab spec1 spec2 spec3 spec4 spec5 spec6 spec7 /*spec8*/ using "$output_dir\fishery_choice_results_labeled.rtf", ///
+esttab spec1  spec2 spec3 spec4 spec5 spec6  using "$output_dir\fishery_choice_results_labeled.rtf", ///
     replace rtf label b(3) se(3) ///
     star(* 0.10 ** 0.05 *** 0.01) ///
     mtitles("Availability and cost" ///
-			 "Opening effects" ///
-			 "Monthly opening deviations" ///
-			 "Monthly by cod/haddock" ///
-			 "Monthly  all species" ///
-			 "State + no mode effects" ///
-			  "State +  mode effects") ///
+			 "Common opening effect" ///
+			 "Species opening effects" ///
+			 "Monthly effects" ///
+			 "Monthly open effects by species " ///
+			 "State effects") ///
 stats(N N_case ll mcfadden, fmt(0 0 3 3) ///
     labels("Alternative rows" "Choice cases" ///
            "Log likelihood" "McFadden pseudo-R2"))
 		   
-		   
-		   
-esttab spec1 spec2 spec3 spec4 spec5 spec6 spec7 ///
-    using "$output_dir\fishery_choice_results_labeled.rtf", ///
-    replace rtf label b(3) se(3) ///
-    star(* 0.10 ** 0.05 *** 0.01) ///
-    mtitles("Availability and cost" ///
-            "Opening effects" ///
-            "Monthly opening deviations" ///
-            "Monthly by cod/haddock" ///
-            "Monthly all species" ///
-            "State + no mode effects" ///
-            "State + mode effects") ///
-    stats(N N_case ll r2_p, fmt(0 0 3 3) ///
-        labels("Alternative rows" "Choice cases" ///
-               "Log likelihood" "McFadden pseudo-R2")) ///
-    compress
+*/
 
+
+* Nested logit estimation
+/*
+nlogitgen species_group=alt( ///
+    ground: atlanticcod | haddock | redpolshakecusk , ///
+    benthic: summerflounder | winterflounder | tautog, ///
+    seabass: blackseabass | scup, ///
+    pelagic: stripedbass | bluefish | littletunny_bonito | atlanticmackerel, ///
+    shark: blueshark, mako: shortfinmako, tuna: bluefintuna)
+assert !missing(species_group)
+*/
+nlogitgen species_group=alt( ///
+    ground: atlanticcod | haddock | redpolshakecusk , ///
+    benthic: summerflounder | winterflounder | tautog, ///
+    seabass: blackseabass , ///
+	scup: scup, ///
+    pelagic: stripedbass | bluefish | littletunny_bonito | atlanticmackerel, ///
+    shark: blueshark, mako: shortfinmako, tuna: bluefintuna)
+	
+	
+* Singleton nests have no separately identified dissimilarity parameter.
+constraint define 901 [/species_group]shark_tau=1
+constraint define 902 [/species_group]mako_tau=1
+constraint define 903 [/species_group]tuna_tau=1
+
+constraint 901 [tuna_tau]_cons = 1
+constraint 902 [shark_tau]_cons = 1
+constraint 903 [mako_tau]_cons = 1
+constraint 904 [seabass_tau]_cons = 1
+constraint 905 [scup_tau]_cons = 1
+
+
+nlogittree alt species_group, choice(choice) case(group)
+
+isid group alt
+assert inlist(choice, 0, 1)
+bysort group: egen byte n_chosen = total(choice)
+assert n_chosen == 1
+bysort group: assert wp_scaled == wp_scaled[1]
+
+
+nlogit choice catch_avail_14d predicted_cost100 open_common ///
+                || species_group: || alt:, case(group) vce(cluster survey_psu) ///
+                difficult iterate(100)
+		   
+tab choice species_group
+		   
+		   
+		   
 if e(converged)!=1 {
     di as error "Full-sample MNL did not converge; estimates were not saved."
     exit 430

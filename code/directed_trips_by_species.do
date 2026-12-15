@@ -236,6 +236,8 @@ replace area_s = nmfs_stock_area if inlist(st2, "25", "23")
 *local specieslist acadianredfish atlanticcod blackseabass bluefish blueshark haddock littletunny pollock scup shortfinmako stripedbass summerflounder tautog bluefintuna yellowfintuna winterflounder
 
 replace prim1_common="stripedbass" if (prim1_common=="atlanticmackerel" & prim2_common=="stripedbass")
+replace prim1_common="notspecified" if (prim1_common=="")
+
 levelsof prim1_common, local(specieslist)
 
 levelsof year, local(yrz)
@@ -394,7 +396,37 @@ drop if area!="WGOM"
 
 tab species
 
-drop if strmatch(species, "*genus*")==1 |   strmatch(species, "*unidentified*")==1 |  strmatch(species, "*family*")==1 
+gen notspecified=1 if species=="notspecified"
+gen genus=1 if strmatch(species, "*genus*")==1  |  strmatch(species, "*family*")==1 
+gen unidentified=1 if strmatch(species, "*unidentified*")==1
+
+
+su dtrip
+local total=`r(sum)'
+di "total = `total'"
+
+su dtrip if notspecified==1
+local notspecified=`r(sum)'
+di "notspecified = `notspecified'"
+local prop_notspecified=(`notspecified'/`total')*100
+di "prop_notspecified = `prop_notspecified'"
+
+su dtrip if genus==1
+local genus=`r(sum)'
+di "genus = `genus'"
+local prop_genus=(`genus'/`total')*100
+di "prop_genus = `prop_genus'"
+
+su dtrip if unidentified==1
+local unidentified=`r(sum)'
+di "unidentified = `unidentified'"
+local prop_unidentified=(`unidentified'/`total')*100
+di "prop_unidentified = `prop_unidentified'"
+
+
+
+
+drop if strmatch(species, "*genus*")==1 |   strmatch(species, "*unidentified*")==1 |  strmatch(species, "*family*")==1 | species=="notspecified"
 *  |  strmatch(species, "*mackerel*")==1 
 *drop if species=="tunagenus"
 *drop if species=="unidentifiedsharks"
@@ -414,72 +446,31 @@ gen prop = dtrip / total_dtrip
 gsort mode -dtrip
 by mode: gen cumulative_prop = sum(prop)
 bysort mode: gen rank = _n
+format total %12.0gc
 drop total
 keep if rank<=15
 
 
-collapse (sum) dtrip, by(species year)
-egen total_dtrip = total(dtrip), by(year)
+
+
+
+
+
+use "$output_dir/dtrip_estimates_by_species.dta", clear
+
+su dtrip if state=="MA" & species=="bluefish" & year==2024
+format dtrip %12.0gc
+drop if mode=="sh"
+drop if area!="WGOM"
+
+drop if strmatch(species, "*genus*")==1 |   strmatch(species, "*unidentified*")==1 |  strmatch(species, "*family*")==1 | species=="notspecified"
+replace species="littletunny_bonito" if inlist(species, "littletunny", "atlanticbonito")		   
+replace species="redpolshakecusk" if inlist(species, "acadianredfish", "pollock", "silverhake", "cusk")	 
+
+collapse (sum) dtrip, by(species mode)
+egen total_dtrip = total(dtrip), by(mode)
 gen prop = dtrip / total_dtrip
-gsort  year -dtrip
-by  year: gen cumulative_prop = sum(prop)
-bysort year: gen rank = _n
-drop total
-
-
-
-* Save observed directed-trip estimates
-tempfile estimates
-save `estimates', replace
-
-* Get unique species
-preserve
-keep species
-duplicates drop
-tempfile species
-save `species', replace
-restore
-
-* Get unique state-mode combinations
-preserve
-keep state mode
-duplicates drop
-tempfile statemode
-save `statemode', replace
-restore
-
-* Create all years
-clear
-set obs 16
-gen year = 2009 + _n
-tempfile years
-save `years', replace
-
-* Create full species x state-mode x year grid
-use `species', clear
-cross using `statemode'
-cross using `years'
-
-* Merge observed estimates
-merge 1:1 species state mode year using `estimates'
-
-* Flag combinations absent from the directed-trip estimates
-gen zero_dtrip = (_merge == 1)
-replace zero_dtrip = 1 if dtrip == 0 & !missing(dtrip)
-
-drop _merge
-
-* Show years with zero/missing directed trips
-sort species state mode year
-list species state mode year if zero_dtrip == 1, sepby(species state mode)
-keep if zero_dtrip==1
-keep species state mode year 
-
-gen byte mode_dtrip=1 if mode=="fh"
-replace mode_dtrip=2 if mode=="pr"
-drop mode
-rename mode_dtrip mode
-
-rename species prim1_common
-save "$output_dir/zero_dtrip_strata.dta", replace
-*/
+gsort mode -dtrip
+by mode: gen cumulative_prop = sum(prop)
+bysort mode: gen rank = _n
+format total %12.0gc
